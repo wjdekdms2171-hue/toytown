@@ -21,7 +21,7 @@ const _DB_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL || process.
 const sql = _DB_URL
   ? neon(_DB_URL)
   : function () {
-      throw new Error('DB가 아직 연결되지 않았습니다. Netlify DB(Neon)를 생성해 NETLIFY_DATABASE_URL 환경변수를 설정하고, db/schema.sql 과 db/seed.sql 을 실행한 뒤 재배포하세요.');
+      throw new Error('DB가 아직 연결되지 않았습니다. Vercel 프로젝트의 Storage 탭에서 Neon(Postgres) DB를 생성하면 DATABASE_URL 이 자동 주입됩니다. 그 후 재배포하면 테이블은 자동 생성됩니다.');
     };
 
 // 관리자 비밀번호는 코드에 두지 않는다. 배포 시 Netlify 환경변수 ADMIN_PASSCODE 로 설정.
