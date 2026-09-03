@@ -113,27 +113,6 @@ button.ghost {
   border: 1px solid #8E6FD8;
   color: #8E6FD8;
 }
-.card-pay-btn {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  text-align: center;
-  background: #fff;
-  border: 1px solid #4E8CFF;
-  color: #4E8CFF;
-  border-radius: 10px;
-  font-weight: bold;
-  font-size: 15px;
-  padding: 12px 16px;
-  margin-top: 10px;
-  text-decoration: none;
-}
-.card-pay-note {
-  color: #FF3B30;
-  font-size: 11px;
-  text-align: center;
-  margin: 6px 0 0;
-}
 .result-actions {
   display: flex;
   gap: 8px;
@@ -141,13 +120,6 @@ button.ghost {
 }
 .result-actions button.ghost {
   flex: 1;
-}
-.result-actions .card-pay-btn {
-  flex: 1;
-  margin-top: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 .product {
   display: flex;
