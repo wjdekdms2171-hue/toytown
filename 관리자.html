@@ -74,7 +74,7 @@
 <div class="reset-btn-row">
 <button type="button" id="resetQueueBtn">순서표 초기화</button>
 </div>
-<p style="font-size:11px; color:#C2185B; margin-top:-6px;">
+<p style="font-size:11px; color:#5E3AAE; margin-top:-6px;">
 ⚠ 초기화하면 현재 화면에 보이는 목록이 즉시 공개 순서표에서 사라집니다(되돌리기 불가). 주문 데이터 자체는 삭제되지 않습니다.
 </p>
 <button class="small" id="refreshProgressBtn" style="margin-bottom:10px;">↻ 새로고침</button>
@@ -91,7 +91,7 @@
 <div class="reset-btn-row">
 <button type="button" id="resetTransferBtn">양도리스트 초기화</button>
 </div>
-<p style="font-size:11px; color:#C2185B; margin-top:-6px;">
+<p style="font-size:11px; color:#5E3AAE; margin-top:-6px;">
 ⚠ 초기화하면 현재 화면에 보이는 양도완료 목록이 즉시 공개 양도 화면에서 사라집니다(되돌리기 불가). 주문 데이터 자체는 삭제되지 않습니다.
 </p>
 <button class="small" id="refreshTransferBtn" style="margin-bottom:10px;">↻ 새로고침</button>
@@ -134,7 +134,7 @@
 <label for="regPhoto" style="margin-top:12px;">상품 사진 (여러 장 선택 가능, 개수 제한 없음 - 계속 추가하면 쌓입니다)</label>
 <input type="file" id="regPhoto" accept="image/*" multiple>
 <div id="regPreviewStrip" class="reg-photo-strip" style="display:none;"></div>
-<div id="regPhotoLimitWarning" style="display:none; font-size:12px; color:#C2185B; margin-top:-2px;"></div>
+<div id="regPhotoLimitWarning" style="display:none; font-size:12px; color:#5E3AAE; margin-top:-2px;"></div>
 
 <label for="regName">상품명 *</label>
 <input type="text" id="regName" placeholder="예: 베쓰 동화세상">
@@ -313,7 +313,7 @@ Cloudflare D1 전환 후에는 구글시트 "입고입력" 대신 여기서 입�
 <div id="proxyItemsWrap" style="margin-top:14px;"></div>
 <button type="button" class="small ghost" id="proxyAddItemBtn" style="margin-top:8px;">+ 상품 추가</button>
 
-<div id="proxyOrderTotal" style="text-align:right; font-weight:bold; color:#C2185B; margin-top:10px;"></div>
+<div id="proxyOrderTotal" style="text-align:right; font-weight:bold; color:#5E3AAE; margin-top:10px;"></div>
 <button class="primary" id="proxyOrderSubmitBtn" style="margin-top:10px;">대리주문 등록</button>
 <div id="proxyOrderMsg"></div>
 </div>
@@ -1794,7 +1794,7 @@ card.innerHTML =
 '<div class="items"><div>' + escapeHtml(r.address) + '</div>' +
 '<div style="color:#888; font-size:12px;">' + escapeHtml(r.shipType) + (r.remoteArea ? ' · 도서산간' : '') +
 ' · 배송비 ' + formatKRW(r.shippingFee) + ' · 요청시 누적액 ' + formatKRW(r.cumAmountAtRequest) + '</div>' +
-(r.customerNote ? '<div style="color:#C2185B; font-size:12px; margin-top:2px;">📝 고객 메모: ' + escapeHtml(r.customerNote) + '</div>' : '') +
+(r.customerNote ? '<div style="color:#5E3AAE; font-size:12px; margin-top:2px;">📝 고객 메모: ' + escapeHtml(r.customerNote) + '</div>' : '') +
 '</div>' +
 (isPending
 ? '<div style="margin:6px 0; display:flex; align-items:center; gap:8px;">' +

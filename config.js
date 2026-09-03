@@ -199,7 +199,7 @@ function renderSessionBar(containerEl) {
     '<div class="session-bar">' +
       '<span>👤 ' + escapeHtmlCommon(s.nickname) + '님</span>' +
       '<span>' +
-        '<a href="마이페이지.html" style="color:#FF6B94; font-size:12px; text-decoration:underline; margin-right:10px;">마이페이지</a>' +
+        '<a href="마이페이지.html" style="color:#8E6FD8; font-size:12px; text-decoration:underline; margin-right:10px;">마이페이지</a>' +
         '<button id="logoutBtnCommon" type="button">로그아웃</button>' +
       '</span>' +
     '</div>';
