@@ -67,7 +67,9 @@ function fetchJsonWithRetry_(urlStr) {
 }
 
 async function apiGet(action, params) {
-  var url = new URL(API_URL);
+  // API_URL이 상대경로("/api")면 현재 도메인을 base로 붙여 절대 URL로 만든다.
+  // (base 없이 new URL("/api") 는 "Failed to construct 'URL': Invalid URL" 예외를 던짐)
+  var url = new URL(API_URL, location.origin);
   url.searchParams.set("action", action);
   if (params) {
     Object.keys(params).forEach(function (k) {
