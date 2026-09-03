@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<!-- This site is hosted on Netlify. Anyone can build and deploy a site
+     like this one for free: https://netlify.new/?utm_campaign=ai-legible&utm_source=comment&utm_medium=referral&utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d
+     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
+<meta name="hosting-provider" content="Netlify">
+<meta name="netlify-deploy" content="https://netlify.new/?utm_campaign=ai-legible&amp;utm_source=meta&amp;utm_medium=referral&amp;utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>토이타운 - 인형 주문하기</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+<h1>🪆 토이타운</h1>
+<p>유튜브 라이브 방송 중 주문 접수 페이지입니다</p>
+</header>
+<div id="sessionBarWrap"></div>
+<nav class="tabs">
+<a href="주문하기.html" class="active">주문하기</a>
+<a href="순서표.html">순서표</a>
+<a href="양도.html">양도</a>
+<a href="적립충전.html">적립충전</a>
+<a href="관리자.html">관리자</a>
+</nav>
+
+<div class="wrap">
+
+<div id="configWarning" class="msg error" style="display:none;">
+⚠ API_URL이 아직 설정되지 않았습니다. config.js 파일을 열어 API_URL 값을 웹 앱 배포 URL로 바꿔주세요.
+</div>
+
+<div class="card">
+<h2>주문자 정보</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;" id="loginIdentityNote"></p>
+<label for="depositor">입금자명 *</label>
+<input type="text" id="depositor" placeholder="무통장입금 시 실제 입금하실 분 성함">
+<label for="phone">연락처 *</label>
+<input type="tel" id="phone" placeholder="010-0000-0000" readonly>
+<div id="bankInfoArea"></div>
+</div>
+
+<div class="card" style="padding-bottom:8px;">
+<h2>상품 선택</h2>
+<input type="text" id="productSearchInput" placeholder="🔍 상품명 검색" style="margin-bottom:10px;">
+<div class="order-layout">
+<div class="group-nav" id="groupNav"></div>
+<div class="order-main">
+<div id="productList" class="loading">상품 목록을 불러오는 중...</div>
+</div>
+</div>
+</div>
+
+<div class="card" id="summaryCard" style="display:none;">
+<h2>주문 요약</h2>
+<div id="summaryList"></div>
+<div class="summary-row">
+<span>상품 합계</span>
+<span id="summarySubtotal">0원</span>
+</div>
+<div class="summary-row" id="summaryCreditRow" style="display:none;">
+<span>적립금 사용</span>
+<span id="summaryCreditUsed">-0원</span>
+</div>
+<div class="summary-row total">
+<span>실 결제(입금)금액</span>
+<span id="summaryTotal">0원</span>
+</div>
+</div>
+
+<div class="card" id="creditUseCard" style="display:none;">
+<h2>적립금 사용</h2>
+<div class="credit-row">
+<input type="number" id="creditUseInput" min="0" value="0">
+<button type="button" class="small" id="useMaxCreditBtn">최대 사용</button>
+</div>
+<p style="font-size:11px; color:#888; margin-top:6px;">사용 가능 적립금: <span id="creditMaxHint">0원</span> (적립금 전체 내역은 마이페이지에서 확인하세요)</p>
+</div>
+
+<div id="orderMsg"></div>
+
+<button class="primary" id="submitBtn" disabled>주문 접수하기</button>
+
+<div id="resultCard" class="card" style="display:none;">
+<h2 id="resultTitle">✅ 주문이 접수되었습니다</h2>
+<p id="resultQueueLine" style="display:none;">순번: <b id="resultQueueNo"></b>번으로 바로 배정되었습니다.</p>
+<p id="resultOrderNoLine">주문번호: <b id="resultOrderNo"></b></p>
+<p id="resultDepositorLine">입금자명: <b id="resultDepositor"></b></p>
+<p id="resultCreditLine" style="display:none;">적립금 사용: <b id="resultCreditUsed"></b></p>
+<p id="resultDueLine">입금하실 금액: <b id="resultTotal"></b></p>
+<div id="resultBankInfoArea"></div>
+<p style="font-size:13px; color:#888;" id="resultNote">
+안내된 계좌로 입금 후, 방송 진행자가 입금을 확인하면 순번이 배정되고
+"순서표" 페이지에 노출됩니다. 입금자명과 실제 입금하신 분 성함이
+다르면 확인이 늦어질 수 있으니 꼭 동일하게 입금해주세요.
+</p>
+<div class="result-actions">
+<button class="ghost" onclick="location.reload()">새 주문 접수하기</button>
+<a href="https://smartstore.naver.com/monitoys" target="_blank" rel="noopener noreferrer" class="card-pay-btn">💳 카드결제</a>
+</div>
+<p class="card-pay-note">카드 결제시 10% 스토어 수수료가 추가됩니다</p>
+</div>
+
+<p class="footer-note">본 페이지는 무통장입금 전용이며, 입금 확인은 방송 진행자가 수동으로 처리합니다. 적립금으로 전액 결제 시에는 입금확인 없이 바로 순번이 배정됩니다.</p>
+</div>
+
+<div class="social-icons">
+<a href="https://www.youtube.com/@%EB%AA%A8%EB%8B%88%ED%95%98%EC%9A%B0%EC%8A%A4" target="_blank" rel="noopener noreferrer" class="social-icon social-youtube" title="유튜브 채널">▶</a>
+<a href="https://open.kakao.com/o/gt5Hdgpi" target="_blank" rel="noopener noreferrer" class="social-icon social-kakao" title="카카오톡 단톡방">💬</a>
+<a href="https://smartstore.naver.com/monitoys" target="_blank" rel="noopener noreferrer" class="social-icon social-naver" title="네이버 스토어">N</a>
+</div>
+
+<div id="scrollTopBtn" class="scroll-top-btn" style="display:none;" title="맨 위로">▲</div>
+
+<div id="miniCartToggle" class="mini-cart-toggle" style="display:none;">
+🛒<span id="miniCartCount" class="mini-cart-badge">0</span>
+</div>
+<div id="miniCartPanel" class="mini-cart-panel" style="display:none;">
+<div class="mini-cart-head">
+<span>선택한 상품</span>
+<button type="button" id="miniCartCloseBtn" class="mini-cart-close">✕</button>
+</div>
+<div id="miniCartList"></div>
+<div class="mini-cart-total">합계: <b id="miniCartTotal">0원</b></div>
+<button type="button" id="miniCartOrderBtn" class="primary mini-cart-order-btn">주문하기 ↓</button>
+</div>
+
+<div id="imgModal" class="img-modal" style="display:none;">
+<button type="button" id="imgModalCloseBtn" class="img-modal-close" aria-label="닫기">×</button>
+<button type="button" id="imgModalPrevBtn" class="img-modal-nav img-modal-prev" aria-label="이전 사진" style="display:none;">‹</button>
+<img id="imgModalImg" src="" alt="">
+<button type="button" id="imgModalNextBtn" class="img-modal-nav img-modal-next" aria-label="다음 사진" style="display:none;">›</button>
+<div id="imgModalCounter" class="img-modal-counter" style="display:none;"></div>
+</div>
+
+<script src="config.js"></script>
+<script>
+if (requireLogin()) { /* login.html로 이동됨 */ }
+var session = getSession();
+
+// 브랜드별 분류는 더 이상 수동 목록으로 관리하지 않는다. 상품명의 첫 단어(공백 기준)를
+// "브랜드 접두어"로 보고, 같은 접두어를 가진 상품이 2개 이상이면 자동으로 왼쪽 분류 메뉴에
+// 추가된다(신상품 등록 시 매번 이 목록을 수정해줄 필요가 없어짐). 접두어가 1개뿐인 상품은
+// 기존과 동일하게 "기타"로 묶인다. "이벤트"/"신상품"/"입고예정"은 이름이 아니라 각각의
+// 플래그 기준으로 판단하는 별도 고정 그룹이며, 브랜드 분류 버튼과 구분되도록 보라색으로 표시한다.
+var OTHER_GROUP = "기타";
+var EVENT_GROUP = "이벤트";
+var NEW_GROUP = "신상품";
+var INCOMING_GROUP = "입고예정";
+var SPECIAL_GROUPS = [EVENT_GROUP, NEW_GROUP, INCOMING_GROUP];
+var ALL_GROUP = "전체";
+var currentGroup = ALL_GROUP;
+var searchQuery = "";
+var dynamicBrandGroups = []; // loadProducts()에서 상품을 불러올 때마다 computeBrandGroups()로 갱신
+
+var products = [];
+var orderState = {}; // name -> { type: "개당"|"풀박스"|"낱박스", qty: 0 }
+var creditBalance = 0;
+var creditChecked = false;
+var lastSubtotal = 0;
+
+renderSessionBar(document.getElementById("sessionBarWrap"));
+if (session) {
+document.getElementById("phone").value = session.phone;
+document.getElementById("loginIdentityNote").textContent = "유튜브 닉네임: " + session.nickname + " (로그인됨)";
+document.getElementById("depositor").value = session.name || session.nickname || "";
+}
+document.getElementById("bankInfoArea").innerHTML = renderBankInfo();
+
+async function loadProducts() {
+if (!isConfigured()) {
+document.getElementById("configWarning").style.display = "block";
+document.getElementById("productList").innerHTML = "";
+return;
+}
+var cached = getClientCache("products");
+if (cached) {
+products = cached;
+dynamicBrandGroups = computeBrandGroups();
+renderGroupNav();
+renderProducts();
+}
+try {
+var res = await apiGetViaProxy("products");
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+products = res.products || [];
+dynamicBrandGroups = computeBrandGroups();
+setClientCache("products", products);
+renderGroupNav();
+renderProducts();
+} catch (err) {
+if (!cached) {
+document.getElementById("productList").innerHTML =
+'<div class="msg error">상품 목록을 불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+}
+
+/** 상품명의 첫 단어를 브랜드 접두어로 추출 ("노미 헤이미" → "노미") */
+function extractBrandPrefix(name) {
+return (name || "").toString().trim().split(/\s+/)[0] || "";
+}
+
+/** 접두어별 등장 횟수를 세어, 2개 이상 겹치는 접두어만 분류 메뉴로 채택한다.
+ * 메뉴 순서는 상품 목록에 처음 등장하는 순서를 그대로 따른다(관리자가 재고관리에서
+ * 등록한 순서와 자연스럽게 맞춰짐). */
+function computeBrandGroups() {
+var counts = {};
+var firstIndex = {};
+products.forEach(function (p, idx) {
+// 이벤트/신상품 여부와 무관하게 이름 접두어만으로 센다 — 그래야 이벤트 페이지나
+// 신상품에만 있는 상품도 브랜드 분류 개수와 목록에 포함된다.
+var prefix = extractBrandPrefix(p.name);
+if (!prefix) return;
+counts[prefix] = (counts[prefix] || 0) + 1;
+if (firstIndex[prefix] === undefined) firstIndex[prefix] = idx;
+});
+var brands = Object.keys(counts).filter(function (k) { return counts[k] >= 2; });
+brands.sort(function (a, b) { return firstIndex[a] - firstIndex[b]; });
+return brands;
+}
+
+function allGroupNames() {
+return SPECIAL_GROUPS.concat(dynamicBrandGroups, [OTHER_GROUP]);
+}
+
+/** 특정 분류 버튼(전체가 아닌)을 눌렀을 때 어떤 상품을 보여줄지 판단한다.
+ * 브랜드 분류는 이벤트/신상품/입고예정 여부와 무관하게 이름 접두어만으로 판단하므로, 이벤트나
+ * 신상품 페이지에만 노출되던 상품도 같은 이름의 브랜드 분류를 누르면 함께 보인다. */
+function matchesGroup(p, groupName) {
+if (groupName === EVENT_GROUP) return p.isEvent === true;
+if (groupName === NEW_GROUP) return p.isNew === true;
+if (groupName === INCOMING_GROUP) return p.incomingSoon === true;
+var prefix = extractBrandPrefix(p.name);
+if (groupName === OTHER_GROUP) {
+return p.isEvent !== true && p.isNew !== true && p.incomingSoon !== true && dynamicBrandGroups.indexOf(prefix) === -1;
+}
+return prefix === groupName;
+}
+
+/** "전체" 화면에서 섹션별로 나눠 보여줄 때 쓰는 배타적 분류 — 상품 하나가 여러 섹션에
+ * 중복 표시되지 않도록, 이벤트 상품은 이벤트 섹션에만 한 번 소속시킨다. */
+function exclusiveGroupOf(p) {
+if (p.isEvent === true) return EVENT_GROUP;
+var prefix = extractBrandPrefix(p.name);
+if (dynamicBrandGroups.indexOf(prefix) !== -1) return prefix;
+return OTHER_GROUP;
+}
+
+/** 분류 버튼 배지 개수 및 특정 분류 선택 시 사용 (이벤트/브랜드 분류가 서로 겹칠 수 있음). */
+function groupProducts() {
+var groups = {};
+allGroupNames().forEach(function (g) { groups[g] = products.filter(function (p) { return matchesGroup(p, g); }); });
+return groups;
+}
+
+/** "전체" 화면 섹션 표시 전용 (상품당 정확히 하나의 섹션에만 배타적으로 소속). */
+function exclusiveGroupProducts() {
+var groups = {};
+allGroupNames().forEach(function (g) { groups[g] = []; });
+products.forEach(function (p) { groups[exclusiveGroupOf(p)].push(p); });
+return groups;
+}
+
+function renderGroupNav() {
+var groups = groupProducts();
+var nav = document.getElementById("groupNav");
+nav.innerHTML = "";
+var allBtn = document.createElement("button");
+allBtn.type = "button";
+allBtn.textContent = ALL_GROUP + " (" + products.length + ")";
+allBtn.className = currentGroup === ALL_GROUP ? "active" : "";
+allBtn.onclick = function () { currentGroup = ALL_GROUP; renderGroupNav(); renderProducts(); };
+nav.appendChild(allBtn);
+allGroupNames().forEach(function (groupName) {
+var list = groups[groupName];
+if (!list.length) return;
+var btn = document.createElement("button");
+btn.type = "button";
+btn.textContent = groupName + " (" + list.length + ")";
+var classes = [];
+if (SPECIAL_GROUPS.indexOf(groupName) !== -1) classes.push("special-tab");
+if (currentGroup === groupName) classes.push("active");
+btn.className = classes.join(" ");
+btn.onclick = function () { currentGroup = groupName; renderGroupNav(); renderProducts(); };
+nav.appendChild(btn);
+});
+}
+
+function unitsForType(p, type) {
+if (type === "풀박스") return p.fullBoxUnits || 1;
+if (type === "낱박스") return p.looseBoxUnits || 1;
+return 1;
+}
+
+function matchesSearch(p) {
+if (!searchQuery) return true;
+return p.name.toLowerCase().indexOf(searchQuery.toLowerCase()) !== -1;
+}
+
+function renderProducts() {
+var el = document.getElementById("productList");
+if (!products.length) {
+el.innerHTML = '<div class="empty">현재 판매 중인 상품이 없습니다.</div>';
+return;
+}
+el.innerHTML = "";
+
+// 신상품/업데이트 고정 섹션 — "전체" 선택 시에만 최상단에 노출한다.
+// 특정 분류를 선택했을 때도 이 섹션이 항상 끼어들면 스크롤을 내려야 원하는 분류 상품이
+// 보이는 불편함이 있어, 분류를 선택한 경우에는 건너뛰고 해당 분류 상품만 바로 보여준다
+// (개별 상품에 붙는 🆕신상품 배지는 그대로 유지되므로 신상품 여부 자체는 계속 확인 가능).
+var newList = currentGroup === ALL_GROUP ? products.filter(function (p) { return p.isNew === true; }).filter(matchesSearch) : [];
+if (newList.length) {
+var newTitle = document.createElement("div");
+newTitle.className = "group-title new-pinned-title";
+newTitle.textContent = "🆕 신상품/업데이트 (" + newList.length + ")";
+el.appendChild(newTitle);
+newList.forEach(function (p) { el.appendChild(renderProductRow(p)); });
+}
+
+// "전체" 화면은 상품이 섹션마다 중복되지 않도록 배타적 분류를 쓰고, 특정 분류를 선택했을
+// 때는 이벤트/신상품 여부와 무관하게 이름이 일치하는 상품을 모두 보여주는 교차 분류를 쓴다.
+var groups = currentGroup === ALL_GROUP ? exclusiveGroupProducts() : groupProducts();
+var groupNames = currentGroup === ALL_GROUP ? allGroupNames() : [currentGroup];
+var any = newList.length > 0;
+groupNames.forEach(function (groupName) {
+var list = (groups[groupName] || []).filter(matchesSearch);
+// 고정 섹션에 이미 노출된 신상품은 "전체" 화면에서만 그룹 목록과 중복 표시하지 않는다.
+// 특정 분류를 선택했을 때는 신상품 고정 섹션이 나오지 않으므로 그대로 포함시켜야 한다.
+if (currentGroup === ALL_GROUP) list = list.filter(function (p) { return p.isNew !== true; });
+if (!list.length) return;
+any = true;
+if (currentGroup === ALL_GROUP) {
+var title = document.createElement("div");
+title.className = "group-title";
+title.textContent = groupName + " (" + list.length + ")";
+el.appendChild(title);
+}
+list.forEach(function (p) { el.appendChild(renderProductRow(p)); });
+});
+if (!any) el.innerHTML = '<div class="empty">' + (searchQuery ? "검색 결과가 없습니다." : "해당 그룹에 상품이 없습니다.") + '</div>';
+}
+
+document.getElementById("productSearchInput").oninput = function () {
+searchQuery = this.value.trim();
+renderProducts();
+};
+
+/** photo_url 컬럼은 사진이 여러 장이면 쉼표로 이어붙여 저장된다 (관리자 상품등록에서 여러 장 업로드 지원). */
+function splitPhotoUrls(photoUrl) {
+return (photoUrl || "").split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+}
+
+function renderProductRow(p) {
+var row = document.createElement("div");
+row.className = "product";
+var soldout = !p.inStock;
+var incomingSoon = !!p.incomingSoon;
+var photoUrls = splitPhotoUrls(p.photoUrl);
+var thumbHtml = photoUrls.length
+? '<div class="thumb-wrap"><img class="thumb" src="' + escapeHtml(photoUrls[0]) + '" alt="" style="cursor:pointer;" onerror="this.outerHTML=\'<div class=&quot;thumb placeholder&quot;>🪆</div>\'">' +
+(photoUrls.length > 1 ? '<span class="thumb-multi-badge">📷 ' + photoUrls.length + '</span>' : '') +
+'</div>'
+: '<div class="thumb placeholder">🪆</div>';
+
+var typeOptions = [{ value: "개당", label: "개당", units: 1 }];
+if (p.fullBoxUnits > 0) typeOptions.push({ value: "풀박스", label: "풀박스(" + p.fullBoxUnits + "개입)", units: p.fullBoxUnits });
+if (p.looseBoxUnits > 0) typeOptions.push({ value: "낱박스", label: "낱박스(" + p.looseBoxUnits + "개입)", units: p.looseBoxUnits });
+
+if (!orderState[p.name]) orderState[p.name] = { type: "개당", qty: 0 };
+var state = orderState[p.name];
+
+var typeSelectHtml = typeOptions.length > 1
+? '<select class="type-select">' + typeOptions.map(function (t) {
+return '<option value="' + t.value + '"' + (t.value === state.type ? ' selected' : '') + '>' + escapeHtml(t.label) + '</option>';
+}).join("") + '</select>'
+: '';
+
+row.innerHTML =
+'<div class="left">' +
+thumbHtml +
+'<div class="info">' +
+'<div class="name">' + escapeHtml(p.name) + '</div>' +
+((p.isEvent ? '<span class="badge-event">🎉이벤트</span>' : '') + (p.isNew ? '<span class="badge-new">🆕신상품</span>' : '')) +
+(incomingSoon
+? '<div class="incoming-soon-tag">📦 입고예정</div>'
+: (soldout
+? '<div class="soldout">품절</div>'
+: '<div class="price">' + formatKRW(p.price) + '</div><div class="stock-note">재고 ' + p.stockQty + '개' + (p.isSample ? ' (샘플)' : '') + '</div>')) +
+'</div>' +
+'</div>' +
+(soldout || incomingSoon ? '' :
+'<div class="right">' +
+typeSelectHtml +
+'<div class="qty-box">' +
+'<button type="button" data-act="minus">-</button>' +
+'<input type="number" min="0" value="' + state.qty + '" readonly>' +
+'<button type="button" data-act="plus">+</button>' +
+'</div>' +
+'</div>');
+
+var thumbImg = row.querySelector("img.thumb");
+if (thumbImg) {
+thumbImg.onclick = function () { openImgModal(photoUrls, 0); };
+}
+
+if (!soldout && !incomingSoon) {
+var input = row.querySelector(".qty-box input");
+function maxQty() {
+var opt = typeOptions.filter(function (t) { return t.value === state.type; })[0];
+var units = opt ? opt.units : 1;
+return Math.floor((p.stockQty || 0) / units);
+}
+row.querySelector('[data-act="minus"]').onclick = function () {
+state.qty = Math.max(0, state.qty - 1);
+input.value = state.qty;
+renderSummary();
+};
+row.querySelector('[data-act="plus"]').onclick = function () {
+state.qty = Math.min(maxQty(), state.qty + 1);
+input.value = state.qty;
+renderSummary();
+};
+var typeSelect = row.querySelector(".type-select");
+if (typeSelect) {
+typeSelect.onchange = function () {
+state.type = typeSelect.value;
+state.qty = 0;
+input.value = 0;
+renderSummary();
+};
+}
+}
+
+return row;
+}
+
+function renderSummary() {
+var entries = Object.keys(orderState).filter(function (name) { return orderState[name].qty > 0; });
+var summaryCard = document.getElementById("summaryCard");
+var submitBtn = document.getElementById("submitBtn");
+if (!entries.length) {
+summaryCard.style.display = "none";
+submitBtn.disabled = true;
+submitBtn.textContent = "주문 접수하기";
+lastSubtotal = 0;
+var hint = document.getElementById("creditMaxHint");
+if (hint) hint.textContent = formatKRW(creditBalance);
+renderMiniCart();
+return;
+}
+summaryCard.style.display = "block";
+submitBtn.disabled = false;
+var list = document.getElementById("summaryList");
+list.innerHTML = "";
+var subtotal = 0;
+entries.forEach(function (name) {
+var p = products.filter(function (pp) { return pp.name === name; })[0];
+var state = orderState[name];
+var units = unitsForType(p, state.type);
+var totalQty = state.qty * units;
+var amount = totalQty * p.price;
+subtotal += amount;
+var label = state.type === "개당" ? (state.qty + "개") : (state.type + " " + state.qty + " (" + totalQty + "개)");
+var row = document.createElement("div");
+row.className = "summary-row";
+row.innerHTML = "<span>" + escapeHtml(name) + " " + escapeHtml(label) + "</span><span>" + formatKRW(amount) + "</span>";
+list.appendChild(row);
+});
+
+lastSubtotal = subtotal;
+document.getElementById("summarySubtotal").textContent = formatKRW(subtotal);
+updateCreditMax(subtotal);
+
+var creditUsed = getRequestedCreditUsed(subtotal);
+var creditRow = document.getElementById("summaryCreditRow");
+if (creditUsed > 0) {
+creditRow.style.display = "flex";
+document.getElementById("summaryCreditUsed").textContent = "-" + formatKRW(creditUsed);
+} else {
+creditRow.style.display = "none";
+}
+var due = subtotal - creditUsed;
+document.getElementById("summaryTotal").textContent = formatKRW(due);
+submitBtn.textContent = due <= 0 ? "적립금으로 바로 구매하기" : "주문 접수하기";
+renderMiniCart();
+}
+
+// ==================== 적립금 ====================
+async function loadCreditBalance() {
+try {
+var res = await apiGetAuth("creditBalance");
+if (!res.ok) throw new Error(res.error || "조회 실패");
+creditBalance = res.balance;
+creditChecked = true;
+document.getElementById("creditUseCard").style.display = creditBalance > 0 ? "block" : "none";
+document.getElementById("creditMaxHint").textContent = formatKRW(creditBalance);
+renderSummary();
+} catch (err) {
+document.getElementById("orderMsg").innerHTML =
+'<div class="msg error">적립금을 조회하지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+
+document.getElementById("creditUseInput").oninput = function () { renderSummary(); };
+document.getElementById("useMaxCreditBtn").onclick = function () {
+var input = document.getElementById("creditUseInput");
+input.value = Math.max(0, Math.min(creditBalance, lastSubtotal));
+renderSummary();
+};
+
+function updateCreditMax(subtotal) {
+var input = document.getElementById("creditUseInput");
+var max = Math.max(0, Math.min(creditBalance, subtotal));
+input.max = max;
+if (Number(input.value) > max) input.value = max;
+var hint = document.getElementById("creditMaxHint");
+if (hint) hint.textContent = formatKRW(max);
+}
+
+function getRequestedCreditUsed(subtotal) {
+if (!creditChecked || creditBalance <= 0) return 0;
+var input = document.getElementById("creditUseInput");
+var requested = Number(input.value) || 0;
+return Math.max(0, Math.min(requested, creditBalance, subtotal));
+}
+
+function escapeHtml(s) {
+return String(s).replace(/[&<>"']/g, function (c) {
+return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+});
+}
+
+// ==================== 상품 이미지 팝업 (사진 여러 장이면 좌우로 넘겨볼 수 있음) ====================
+var imgModalUrls = [];
+var imgModalIdx = 0;
+
+function openImgModal(urls, startIdx) {
+imgModalUrls = Array.isArray(urls) ? urls.filter(Boolean) : (urls ? [urls] : []);
+if (!imgModalUrls.length) return;
+imgModalIdx = startIdx || 0;
+renderImgModal();
+document.getElementById("imgModal").style.display = "flex";
+}
+function renderImgModal() {
+document.getElementById("imgModalImg").src = imgModalUrls[imgModalIdx];
+var multi = imgModalUrls.length > 1;
+document.getElementById("imgModalPrevBtn").style.display = multi ? "flex" : "none";
+document.getElementById("imgModalNextBtn").style.display = multi ? "flex" : "none";
+var counterEl = document.getElementById("imgModalCounter");
+if (multi) {
+counterEl.style.display = "block";
+counterEl.textContent = (imgModalIdx + 1) + " / " + imgModalUrls.length;
+} else {
+counterEl.style.display = "none";
+}
+}
+function closeImgModal() {
+document.getElementById("imgModal").style.display = "none";
+}
+function showPrevImg() {
+if (imgModalUrls.length < 2) return;
+imgModalIdx = (imgModalIdx - 1 + imgModalUrls.length) % imgModalUrls.length;
+renderImgModal();
+}
+function showNextImg() {
+if (imgModalUrls.length < 2) return;
+imgModalIdx = (imgModalIdx + 1) % imgModalUrls.length;
+renderImgModal();
+}
+document.getElementById("imgModal").onclick = function (e) {
+if (e.target === this) closeImgModal();
+};
+document.getElementById("imgModalCloseBtn").onclick = closeImgModal;
+document.getElementById("imgModalPrevBtn").onclick = function (e) { e.stopPropagation(); showPrevImg(); };
+document.getElementById("imgModalNextBtn").onclick = function (e) { e.stopPropagation(); showNextImg(); };
+document.addEventListener("keydown", function (e) {
+if (document.getElementById("imgModal").style.display === "none") return;
+if (e.key === "Escape") closeImgModal();
+else if (e.key === "ArrowLeft") showPrevImg();
+else if (e.key === "ArrowRight") showNextImg();
+});
+
+// ==================== 우측 미니 카트 ====================
+function renderMiniCart() {
+var entries = Object.keys(orderState).filter(function (name) { return orderState[name].qty > 0; });
+var toggle = document.getElementById("miniCartToggle");
+var panel = document.getElementById("miniCartPanel");
+var countEl = document.getElementById("miniCartCount");
+var listEl = document.getElementById("miniCartList");
+var totalEl = document.getElementById("miniCartTotal");
+
+if (!entries.length) {
+toggle.style.display = "none";
+panel.style.display = "none";
+return;
+}
+toggle.style.display = "flex";
+
+var totalCount = 0;
+var totalAmount = 0;
+listEl.innerHTML = "";
+entries.forEach(function (name) {
+var p = products.filter(function (pp) { return pp.name === name; })[0];
+if (!p) return;
+var state = orderState[name];
+var units = unitsForType(p, state.type);
+var amount = state.qty * units * p.price;
+totalCount += state.qty;
+totalAmount += amount;
+var typeLabel = state.type === "개당" ? "" : (" (" + state.type + ")");
+var item = document.createElement("div");
+item.className = "mini-cart-item";
+item.innerHTML =
+'<span class="mci-name">' + escapeHtml(name) + escapeHtml(typeLabel) + '</span>' +
+'<div class="mci-qty-box">' +
+'<button type="button" class="mci-minus">-</button>' +
+'<span class="mci-qty-val">' + state.qty + '</span>' +
+'<button type="button" class="mci-plus">+</button>' +
+'</div>' +
+'<button type="button" class="mci-remove" title="삭제">✕</button>';
+item.querySelector(".mci-minus").onclick = function () {
+state.qty = Math.max(0, state.qty - 1);
+renderProducts();
+renderSummary();
+};
+item.querySelector(".mci-plus").onclick = function () {
+var maxQty = Math.floor((p.stockQty || 0) / units) || 0;
+state.qty = Math.min(maxQty, state.qty + 1);
+renderProducts();
+renderSummary();
+};
+item.querySelector(".mci-remove").onclick = function () {
+orderState[name].qty = 0;
+renderProducts();
+renderSummary();
+};
+listEl.appendChild(item);
+});
+countEl.textContent = totalCount;
+totalEl.textContent = formatKRW(totalAmount);
+}
+
+function setSocialIconsVisible(visible) {
+var el = document.querySelector(".social-icons");
+if (el) el.style.display = visible ? "flex" : "none";
+}
+document.getElementById("miniCartToggle").onclick = function () {
+var panel = document.getElementById("miniCartPanel");
+var opening = panel.style.display !== "block";
+panel.style.display = opening ? "block" : "none";
+setSocialIconsVisible(!opening);
+};
+document.getElementById("miniCartCloseBtn").onclick = function () {
+document.getElementById("miniCartPanel").style.display = "none";
+setSocialIconsVisible(true);
+};
+document.getElementById("miniCartOrderBtn").onclick = function () {
+document.getElementById("miniCartPanel").style.display = "none";
+setSocialIconsVisible(true);
+document.getElementById("submitBtn").scrollIntoView({ behavior: "smooth", block: "center" });
+};
+
+var scrollTopBtn = document.getElementById("scrollTopBtn");
+window.addEventListener("scroll", function () {
+scrollTopBtn.style.display = window.scrollY > 300 ? "flex" : "none";
+});
+scrollTopBtn.onclick = function () {
+window.scrollTo({ top: 0, behavior: "smooth" });
+};
+
+function showMsg(text, type) {
+document.getElementById("orderMsg").innerHTML = '<div class="msg ' + type + '">' + escapeHtml(text) + '</div>';
+}
+
+document.getElementById("submitBtn").onclick = async function () {
+var depositor = document.getElementById("depositor").value.trim();
+var items = Object.keys(orderState)
+.filter(function (name) { return orderState[name].qty > 0; })
+.map(function (name) { return { name: name, purchaseType: orderState[name].type, unitQty: orderState[name].qty }; });
+
+if (!depositor) {
+showMsg("입금자명을 입력해주세요.", "error");
+return;
+}
+if (!items.length) {
+showMsg("주문할 상품을 선택해주세요.", "error");
+return;
+}
+
+var creditUsed = getRequestedCreditUsed(lastSubtotal);
+
+var btn = document.getElementById("submitBtn");
+btn.disabled = true;
+btn.textContent = "접수 중...";
+
+try {
+var res = await apiPostAuth({
+action: "submitOrder",
+depositor: depositor, items: items,
+creditUsed: creditUsed
+});
+if (!res.ok) {
+showMsg(res.error || "주문 접수에 실패했습니다.", "error");
+btn.disabled = false;
+renderSummary();
+return;
+}
+document.getElementById("resultOrderNo").textContent = res.orderNo;
+document.getElementById("resultDepositor").textContent = depositor;
+if (res.creditUsed > 0) {
+document.getElementById("resultCreditLine").style.display = "block";
+document.getElementById("resultCreditUsed").textContent = formatKRW(res.creditUsed);
+}
+var due = res.dueAmount !== null ? res.dueAmount : res.total;
+document.getElementById("resultTotal").textContent = formatKRW(due);
+if (res.autoConfirmed) {
+document.getElementById("resultTitle").textContent = "✅ 적립금 결제 완료 - 바로 순번 배정!";
+document.getElementById("resultQueueLine").style.display = "block";
+document.getElementById("resultQueueNo").textContent = res.queueNo;
+document.getElementById("resultDueLine").style.display = "none";
+document.getElementById("resultDepositorLine").style.display = "none";
+document.getElementById("resultNote").textContent = "적립금으로 전액 결제되어 입금확인 없이 바로 순서표에 순번이 올라갔습니다.";
+} else {
+document.getElementById("resultBankInfoArea").innerHTML = renderBankInfo();
+}
+document.getElementById("resultCard").style.display = "block";
+document.querySelectorAll(".card:not(#resultCard)").forEach(function (c) { c.style.display = "none"; });
+document.getElementById("submitBtn").style.display = "none";
+document.getElementById("orderMsg").innerHTML = "";
+document.getElementById("miniCartToggle").style.display = "none";
+document.getElementById("miniCartPanel").style.display = "none";
+window.scrollTo(0, 0);
+} catch (err) {
+showMsg("네트워크 오류가 발생했습니다: " + String(err.message || err), "error");
+btn.disabled = false;
+renderSummary();
+}
+};
+
+loadProducts();
+if (session) loadCreditBalance();
+</script>
+</body>
+</html>

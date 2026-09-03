@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<!-- This site is hosted on Netlify. Anyone can build and deploy a site
+     like this one for free: https://netlify.new/?utm_campaign=ai-legible&utm_source=comment&utm_medium=referral&utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d
+     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
+<meta name="hosting-provider" content="Netlify">
+<meta name="netlify-deploy" content="https://netlify.new/?utm_campaign=ai-legible&amp;utm_source=meta&amp;utm_medium=referral&amp;utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>토이타운 - 적립금 충전</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+<h1>🪆 토이타운</h1>
+<p>적립금 선입금 충전 신청</p>
+</header>
+<div id="sessionBarWrap"></div>
+<nav class="tabs">
+<a href="주문하기.html">주문하기</a>
+<a href="순서표.html">순서표</a>
+<a href="양도.html">양도</a>
+<a href="적립충전.html" class="active">적립충전</a>
+<a href="관리자.html">관리자</a>
+</nav>
+
+<div class="wrap">
+<div id="configWarning" class="msg error" style="display:none;">
+⚠ API_URL이 아직 설정되지 않았습니다. config.js 파일을 열어 API_URL 값을 웹 앱 배포 URL로 바꿔주세요.
+</div>
+
+<div class="card">
+<h2>적립금 선입금 신청</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+미리 충전할 금액을 입력하고 신청하신 뒤, 안내된 계좌로 입금해주세요.
+관리자가 입금을 확인하면 적립금으로 반영됩니다.
+</p>
+<label for="prepayAmount">신청 금액</label>
+<input type="number" id="prepayAmount" min="0" step="1000" placeholder="예: 50000">
+<label for="prepayDepositor">입금자명 (다르면 입력)</label>
+<input type="text" id="prepayDepositor" placeholder="비워두면 닉네임으로 처리됩니다">
+<div id="bankInfoArea"></div>
+<button class="primary" id="prepayBtn">충전 신청하기</button>
+<div id="prepayMsg"></div>
+</div>
+</div>
+
+<script src="config.js"></script>
+<script>
+if (requireLogin()) { /* login.html로 이동됨 */ }
+renderSessionBar(document.getElementById("sessionBarWrap"));
+document.getElementById("bankInfoArea").innerHTML = renderBankInfo();
+
+if (!isConfigured()) {
+document.getElementById("configWarning").style.display = "block";
+}
+
+function escapeHtml(s) {
+return String(s).replace(/[&<>"']/g, function (c) {
+return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+});
+}
+
+document.getElementById("prepayBtn").onclick = async function () {
+var amount = Number(document.getElementById("prepayAmount").value);
+var depositor = document.getElementById("prepayDepositor").value.trim();
+var msgEl = document.getElementById("prepayMsg");
+if (!amount || amount <= 0) {
+msgEl.innerHTML = '<div class="msg error">신청 금액을 올바르게 입력해주세요.</div>';
+return;
+}
+var btn = document.getElementById("prepayBtn");
+btn.disabled = true;
+btn.textContent = "신청 중...";
+try {
+var res = await apiPostAuth({ action: "requestPrepay", amount: amount, depositor: depositor });
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "신청에 실패했습니다.") + '</div>';
+btn.disabled = false;
+btn.textContent = "충전 신청하기";
+return;
+}
+msgEl.innerHTML = '<div class="msg success">✅ ' + formatKRW(res.amount) + ' 충전 신청이 접수되었습니다. 입금 확인 후 적립금에 반영됩니다.</div>';
+document.getElementById("prepayAmount").value = "";
+document.getElementById("prepayDepositor").value = "";
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+btn.disabled = false;
+btn.textContent = "충전 신청하기";
+}
+};
+</script>
+</body>
+</html>

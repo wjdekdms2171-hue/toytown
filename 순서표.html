@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<!-- This site is hosted on Netlify. Anyone can build and deploy a site
+     like this one for free: https://netlify.new/?utm_campaign=ai-legible&utm_source=comment&utm_medium=referral&utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d
+     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
+<meta name="hosting-provider" content="Netlify">
+<meta name="netlify-deploy" content="https://netlify.new/?utm_campaign=ai-legible&amp;utm_source=meta&amp;utm_medium=referral&amp;utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>토이타운 - 주문 순서표</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+<h1>🪆 토이타운</h1>
+<p>📋 주문 순서표 - 입금 확인이 완료된 주문 순서입니다 (자동 새로고침)</p>
+</header>
+<div id="sessionBarWrap"></div>
+<nav class="tabs">
+<a href="주문하기.html">주문하기</a>
+<a href="순서표.html" class="active">순서표</a>
+<a href="양도.html">양도</a>
+<a href="적립충전.html">적립충전</a>
+<a href="관리자.html">관리자</a>
+</nav>
+
+<div class="wrap">
+<div id="configWarning" class="msg error" style="display:none;">
+⚠ API_URL이 아직 설정되지 않았습니다. config.js 파일을 열어 API_URL 값을 웹 앱 배포 URL로 바꿔주세요.
+</div>
+
+<div class="card">
+<div style="display:flex; align-items:center; justify-content:space-between; margin:0 0 8px;">
+<h3 style="font-size:14px; color:#FF6B94; margin:0;">순번 목록</h3>
+<button type="button" id="manualRefreshBtn" class="small ghost">🔄 새로고침</button>
+</div>
+<div id="queueList" class="loading">불러오는 중...</div>
+</div>
+
+<p class="footer-note" id="lastUpdated"></p>
+</div>
+
+<script src="config.js"></script>
+<script>
+var s = getSession();
+if (s) renderSessionBar(document.getElementById("sessionBarWrap"));
+
+async function loadQueue(useCache) {
+if (!isConfigured()) {
+document.getElementById("configWarning").style.display = "block";
+document.getElementById("queueList").innerHTML = "";
+return;
+}
+var cached = useCache !== false ? getClientCache("queue") : null;
+if (cached) renderQueue(cached);
+try {
+var res = await apiGetViaProxy("queue");
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+var list = res.queue || [];
+setClientCache("queue", list);
+renderQueue(list);
+} catch (err) {
+if (!cached) {
+document.getElementById("queueList").innerHTML =
+'<div class="msg error">순서표를 불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+
+document.getElementById("lastUpdated").textContent =
+"마지막 업데이트: " + new Date().toLocaleTimeString("ko-KR") + " (1분마다 자동 새로고침 · 수동 새로고침 가능)";
+}
+
+var manualRefreshBtn = document.getElementById("manualRefreshBtn");
+manualRefreshBtn.onclick = async function () {
+manualRefreshBtn.disabled = true;
+manualRefreshBtn.textContent = "새로고침 중...";
+await loadQueue(false);
+manualRefreshBtn.disabled = false;
+manualRefreshBtn.textContent = "🔄 새로고침";
+};
+
+function renderQueue(list) {
+var el = document.getElementById("queueList");
+if (!list.length) {
+el.innerHTML = '<div class="empty">아직 입금 확인된 주문이 없습니다.</div>';
+return;
+}
+el.innerHTML = "";
+list.forEach(function (o) {
+var itemsText = o.items.map(function (it) { return it.name + " x" + it.qty; }).join(", ");
+var row = document.createElement("div");
+row.className = "queue-item";
+if (o.opened) row.style.opacity = "0.45";
+row.innerHTML =
+'<div class="queue-no">' + o.queueNo + '</div>' +
+'<div style="flex:1;">' +
+'<div><b>' + escapeHtml(o.nickname) + '</b></div>' +
+'<div class="items">' + escapeHtml(itemsText) + '</div>' +
+'</div>' +
+(o.opened ? '<span class="opened-tag">개봉완료</span>' : '');
+el.appendChild(row);
+});
+}
+
+function escapeHtml(s) {
+return String(s).replace(/[&<>"']/g, function (c) {
+return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+});
+}
+
+loadQueue();
+setInterval(function () { loadQueue(false); }, 60000);
+</script>
+</body>
+</html>

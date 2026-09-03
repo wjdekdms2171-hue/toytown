@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<!-- This site is hosted on Netlify. Anyone can build and deploy a site
+     like this one for free: https://netlify.new/?utm_campaign=ai-legible&utm_source=comment&utm_medium=referral&utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d
+     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
+<meta name="hosting-provider" content="Netlify">
+<meta name="netlify-deploy" content="https://netlify.new/?utm_campaign=ai-legible&amp;utm_source=meta&amp;utm_medium=referral&amp;utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>토이타운 - 양도 리스트</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+<h1>🪆 토이타운</h1>
+<p>🔁 양도 리스트 - 다른 분들이 양도중인 상품을 바로 구매할 수 있어요 (자동 새로고침)</p>
+</header>
+<div id="sessionBarWrap"></div>
+<nav class="tabs">
+<a href="주문하기.html">주문하기</a>
+<a href="순서표.html">순서표</a>
+<a href="양도.html" class="active">양도</a>
+<a href="적립충전.html">적립충전</a>
+<a href="관리자.html">관리자</a>
+</nav>
+
+<div class="wrap">
+<div id="configWarning" class="msg error" style="display:none;">
+⚠ API_URL이 아직 설정되지 않았습니다. config.js 파일을 열어 API_URL 값을 웹 앱 배포 URL로 바꿔주세요.
+</div>
+
+<div class="card">
+<div style="display:flex; align-items:center; justify-content:space-between; margin:0 0 8px;">
+<h3 style="font-size:14px; color:#FF6B94; margin:0;">양도 리스트</h3>
+<button type="button" id="manualRefreshBtn" class="small ghost">🔄 새로고침</button>
+</div>
+<input type="text" id="transferSearchInput" placeholder="🔍 닉네임/상품명 검색" style="margin-bottom:10px;">
+<div id="transferList" class="loading">불러오는 중...</div>
+</div>
+
+<p class="footer-note" id="lastUpdated"></p>
+</div>
+
+<div id="imgModal" class="img-modal" style="display:none;">
+<button type="button" id="imgModalCloseBtn" class="img-modal-close" aria-label="닫기">×</button>
+<img id="imgModalImg" src="" alt="">
+</div>
+
+<script src="config.js"></script>
+<script>
+var s = getSession();
+if (s) renderSessionBar(document.getElementById("sessionBarWrap"));
+
+var transferListCache = [];
+var transferSearchQuery = "";
+var myCreditBalance = 0;
+
+async function loadMyCreditBalance() {
+if (!s) return;
+try {
+var res = await apiGetAuth("creditBalance");
+if (res && res.ok) myCreditBalance = Number(res.balance) || 0;
+} catch (err) {
+myCreditBalance = 0;
+}
+}
+
+async function loadTransferList(useCache) {
+if (!isConfigured()) {
+document.getElementById("configWarning").style.display = "block";
+document.getElementById("transferList").innerHTML = "";
+return;
+}
+var cached = useCache !== false ? getClientCache("transferList") : null;
+if (cached) {
+transferListCache = cached;
+renderTransferList(filterTransferList(transferListCache));
+}
+try {
+var tres = await apiGetViaProxy("transferList");
+if (!tres.ok) throw new Error(tres.error || "불러오기 실패");
+transferListCache = tres.list || [];
+setClientCache("transferList", transferListCache);
+renderTransferList(filterTransferList(transferListCache));
+} catch (err) {
+if (!cached) {
+document.getElementById("transferList").innerHTML =
+'<div class="msg error">양도리스트를 불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+
+document.getElementById("lastUpdated").textContent =
+"마지막 업데이트: " + new Date().toLocaleTimeString("ko-KR") + " (1분마다 자동 새로고침 · 수동 새로고침 가능)";
+}
+
+var manualRefreshBtn = document.getElementById("manualRefreshBtn");
+manualRefreshBtn.onclick = async function () {
+manualRefreshBtn.disabled = true;
+manualRefreshBtn.textContent = "새로고침 중...";
+await loadTransferList(false);
+manualRefreshBtn.disabled = false;
+manualRefreshBtn.textContent = "🔄 새로고침";
+};
+
+async function initLoad() {
+await loadMyCreditBalance();
+loadTransferList();
+}
+
+function filterTransferList(list) {
+if (!transferSearchQuery) return list;
+var q = transferSearchQuery.toLowerCase();
+return list.filter(function (t) {
+var nickname = (t.nickname || "").toLowerCase();
+var itemsText = t.items.map(function (it) { return it.name; }).join(" ").toLowerCase();
+return nickname.indexOf(q) !== -1 || itemsText.indexOf(q) !== -1;
+});
+}
+
+document.getElementById("transferSearchInput").oninput = function () {
+transferSearchQuery = this.value.trim();
+renderTransferList(filterTransferList(transferListCache));
+};
+
+function renderTransferList(list) {
+var el = document.getElementById("transferList");
+if (!list.length) {
+el.innerHTML = '<div class="empty">' +
+(transferSearchQuery ? "검색 결과가 없습니다." : "현재 양도중인 상품이 없습니다.") +
+'</div>';
+return;
+}
+el.innerHTML = "";
+list.forEach(function (t) {
+var itemsText = t.items.map(function (it) { return it.name + " x" + it.qty; }).join(", ");
+var row = document.createElement("div");
+row.className = "transfer-item";
+var isDone = t.transferStatus === "양도완료";
+var tagHtml = isDone
+? '<span class="transfer-tag" style="background:#aaa;">양도완료</span>'
+: '<span class="transfer-tag">양도중</span>';
+var isDiscounted = t.originalPrice > 0 && t.transferPrice < t.originalPrice;
+var priceHtml = isDiscounted
+? '<div class="transfer-price-row">' +
+'<span class="transfer-price-original">' + formatKRW(t.originalPrice) + '</span>' +
+'<span class="transfer-price discounted">' + formatKRW(t.transferPrice) + '</span>' +
+'</div>'
+: '<div class="transfer-price">' + formatKRW(t.transferPrice) + '</div>';
+var photoIconHtml = t.transferPhotoUrl
+? '<img class="transfer-photo-thumb" src="' + escapeHtml(t.transferPhotoUrl) + '" alt="상품 사진" title="사진 크게 보기">'
+: '';
+var buyerHtml = (isDone && t.transferBuyerNickname)
+? '<div style="font-size:12px; color:#888; margin-top:2px;">→ ' + escapeHtml(t.transferBuyerNickname) + '님에게 양도완료</div>'
+: '';
+var registeredHtml = t.transferRegisteredAt
+? '<div style="font-size:12px; color:#aaa; margin-top:2px;">양도 시작일: ' + escapeHtml(new Date(t.transferRegisteredAt).toLocaleDateString("ko-KR")) + '</div>'
+: '';
+
+var isOwner = !!(s && s.nickname && t.nickname && s.nickname === t.nickname);
+var maxQty = (t.items.length === 1) ? Number(t.items[0].qty) || 0 : 0;
+var canBuy = !isDone && !isOwner && maxQty > 0;
+
+var buyActionHtml = "";
+if (!isDone && !isOwner) {
+if (maxQty <= 0) {
+buyActionHtml = '<div class="transfer-reservers">⚠ 이 항목은 온라인 구매를 지원하지 않습니다. 관리자에게 문의해주세요.</div>';
+} else if (!s) {
+buyActionHtml = '<div class="btn-row"><button type="button" class="small ghost login-to-buy-btn">🔒 로그인 후 구매</button></div>';
+} else {
+buyActionHtml = '<div class="btn-row"><button type="button" class="small buy-btn">🛒 주문하기</button></div>';
+}
+}
+
+row.innerHTML =
+'<div><b>순번 ' + escapeHtml(String(t.queueNo)) + '번</b> · ' + escapeHtml(t.nickname || "") + tagHtml + '</div>' +
+registeredHtml +
+buyerHtml +
+'<div class="items">' + escapeHtml(itemsText) + '</div>' +
+'<div class="transfer-price-wrap">' + priceHtml + photoIconHtml + '</div>' +
+buyActionHtml +
+'<div class="buy-form-area"></div>' +
+'<div class="msg-area"></div>';
+if (isDone) row.style.opacity = "0.6";
+var photoIcon = row.querySelector(".transfer-photo-thumb");
+if (photoIcon) {
+photoIcon.onclick = function () { openImgModal(t.transferPhotoUrl); };
+}
+var loginBtn = row.querySelector(".login-to-buy-btn");
+if (loginBtn) {
+loginBtn.onclick = function () {
+location.href = "login.html?next=" + encodeURIComponent(location.pathname.split("/").pop());
+};
+}
+var buyBtn = row.querySelector(".buy-btn");
+if (buyBtn && canBuy) {
+buyBtn.onclick = function () {
+buyBtn.parentNode.style.display = "none";
+renderBuyForm(row, t, maxQty);
+};
+}
+el.appendChild(row);
+});
+}
+
+function renderBuyForm(row, t, maxQty) {
+var area = row.querySelector(".buy-form-area");
+var unitPrice = Math.round((t.transferPrice || 0) / maxQty);
+var qtyRowHtml = maxQty > 1
+? '<label style="margin:8px 0 4px;">구매 수량 (최대 ' + maxQty + '개)</label>' +
+'<input type="number" class="buy-qty" min="1" max="' + maxQty + '" value="' + maxQty + '">'
+: '<input type="hidden" class="buy-qty" value="1">';
+var creditHtml = myCreditBalance > 0
+? '<label style="margin:8px 0 4px; display:flex; align-items:center; gap:6px;">' +
+'<input type="checkbox" class="buy-credit-cb" style="width:auto;"> 적립금 사용 (보유 ' + formatKRW(myCreditBalance) + ')' +
+'</label>'
+: '';
+area.innerHTML =
+'<div class="my-transfer-manage">' +
+qtyRowHtml +
+'<label style="margin:8px 0 4px;">입금자명</label>' +
+'<input type="text" class="buy-depositor" placeholder="입금자명을 입력해주세요">' +
+creditHtml +
+'<div class="buy-preview" style="text-align:center; font-size:13px; color:#C2185B; margin-top:8px;"></div>' +
+'<div class="btn-row">' +
+'<button type="button" class="small buy-confirm-btn">주문 확정</button>' +
+'<button type="button" class="small ghost buy-cancel-btn">취소</button>' +
+'</div>' +
+'</div>';
+
+var qtyInput = area.querySelector(".buy-qty");
+var creditCb = area.querySelector(".buy-credit-cb");
+var previewEl = area.querySelector(".buy-preview");
+
+function updatePreview() {
+var qty = Math.max(1, Math.min(maxQty, parseInt(qtyInput.value, 10) || 1));
+var amount = (qty >= maxQty) ? (t.transferPrice || 0) : unitPrice * qty;
+var creditUsed = (creditCb && creditCb.checked) ? Math.min(myCreditBalance, amount) : 0;
+var due = Math.max(0, amount - creditUsed);
+previewEl.textContent = "결제금액 " + formatKRW(amount) +
+(creditUsed > 0 ? " (적립금 " + formatKRW(creditUsed) + " 사용 → 입금할 금액 " + formatKRW(due) + ")" : "");
+}
+updatePreview();
+qtyInput.oninput = updatePreview;
+if (creditCb) creditCb.onchange = updatePreview;
+
+area.querySelector(".buy-cancel-btn").onclick = function () {
+area.innerHTML = "";
+var btnRow = row.querySelector(".btn-row");
+if (btnRow) btnRow.style.display = "";
+};
+
+area.querySelector(".buy-confirm-btn").onclick = async function () {
+var confirmBtn = this;
+var qty = Math.max(1, Math.min(maxQty, parseInt(qtyInput.value, 10) || 1));
+var depositor = area.querySelector(".buy-depositor").value.trim();
+if (!depositor) {
+row.querySelector(".msg-area").innerHTML = '<div class="msg error">입금자명을 입력해주세요.</div>';
+return;
+}
+var amount = (qty >= maxQty) ? (t.transferPrice || 0) : unitPrice * qty;
+var creditUsed = (creditCb && creditCb.checked) ? Math.min(myCreditBalance, amount) : 0;
+
+confirmBtn.disabled = true;
+confirmBtn.textContent = "처리 중...";
+row.querySelector(".msg-area").innerHTML = "";
+try {
+var res = await apiPostAuth({
+action: "purchaseTransfer",
+orderNo: t.orderNo, qty: qty, creditUsed: creditUsed, depositor: depositor
+});
+if (!res.ok) {
+row.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "주문에 실패했습니다.") + '</div>';
+confirmBtn.disabled = false;
+confirmBtn.textContent = "주문 확정";
+return;
+}
+renderBuySuccess(row, res);
+} catch (err) {
+row.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+confirmBtn.disabled = false;
+confirmBtn.textContent = "주문 확정";
+}
+};
+}
+
+function renderBuySuccess(row, res) {
+var due = res.dueAmount !== null ? res.dueAmount : res.amount;
+var bodyHtml = '<div class="my-transfer-manage">' +
+'<div style="text-align:center; font-weight:bold; color:#C2185B;">✅ 주문이 접수되었습니다!</div>' +
+'<div style="text-align:center; font-size:12px; color:#888; margin-top:4px;">주문번호: ' + escapeHtml(res.orderNo) + '</div>';
+if (due > 0) {
+bodyHtml += '<div style="text-align:center; margin-top:6px;">입금할 금액: <b>' + formatKRW(due) + '</b></div>' + renderBankInfo();
+} else {
+bodyHtml += '<div style="text-align:center; margin-top:6px;">적립금으로 전액 결제되어 바로 확정되었습니다.</div>';
+}
+bodyHtml += '</div>';
+row.querySelector(".buy-form-area").innerHTML = bodyHtml;
+row.querySelector(".msg-area").innerHTML = "";
+}
+
+function openImgModal(url) {
+if (!url) return;
+document.getElementById("imgModalImg").src = url;
+document.getElementById("imgModal").style.display = "flex";
+}
+function closeImgModal() {
+document.getElementById("imgModal").style.display = "none";
+}
+document.getElementById("imgModal").onclick = function (e) {
+if (e.target === this) closeImgModal();
+};
+document.getElementById("imgModalCloseBtn").onclick = closeImgModal;
+document.addEventListener("keydown", function (e) {
+if (e.key === "Escape" && document.getElementById("imgModal").style.display !== "none") closeImgModal();
+});
+
+function escapeHtml(s) {
+return String(s).replace(/[&<>"']/g, function (c) {
+return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+});
+}
+
+initLoad();
+setInterval(function () { loadTransferList(false); }, 60000);
+</script>
+</body>
+</html>

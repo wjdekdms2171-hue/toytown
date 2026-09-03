@@ -1,0 +1,2984 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<!-- This site is hosted on Netlify. Anyone can build and deploy a site
+     like this one for free: https://netlify.new/?utm_campaign=ai-legible&utm_source=comment&utm_medium=referral&utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d
+     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
+<meta name="hosting-provider" content="Netlify">
+<meta name="netlify-deploy" content="https://netlify.new/?utm_campaign=ai-legible&amp;utm_source=meta&amp;utm_medium=referral&amp;utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>토이타운 - 관리자</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="admin-page">
+<header class="top">
+<h1>🪆 토이타운</h1>
+<p>🔐 관리자 페이지 - 입금 확인 및 순번 배정</p>
+</header>
+<nav class="tabs">
+<a href="주문하기.html">주문하기</a>
+<a href="순서표.html">순서표</a>
+<a href="양도.html">양도</a>
+<a href="적립충전.html">적립충전</a>
+<a href="마이페이지.html">마이페이지</a>
+<a href="관리자.html" class="active">관리자</a>
+<a href="전광판.html" target="_blank" rel="noopener">📺 전광판</a>
+</nav>
+
+<div class="wrap">
+<div id="configWarning" class="msg error" style="display:none;">
+⚠ API_URL이 아직 설정되지 않았습니다. config.js 파일을 열어 API_URL 값을 웹 앱 배포 URL로 바꿔주세요.
+</div>
+
+<div class="card" id="loginCard">
+<h2>관리자 로그인</h2>
+<label for="passInput">비밀번호</label>
+<input type="password" id="passInput" placeholder="Apps Script의 ADMIN_PASSCODE와 동일">
+<button class="primary" id="loginBtn">확인</button>
+<div id="loginMsg"></div>
+</div>
+
+<nav class="tabs" id="adminSubNav" style="display:none; margin-top:14px; padding:0;">
+<a href="#" id="subTabOrders" class="active">입금확인 대기</a>
+<a href="#" id="subTabProgress">개봉상품</a>
+<a href="#" id="subTabTransfer">양도상품</a>
+<a href="#" id="subTabPrepay">선입금적립대기</a>
+<a href="#" id="subTabRegister">상품 등록</a>
+<a href="#" id="subTabMember">회원관리</a>
+<a href="#" id="subTabShipment">출고관리</a>
+<a href="#" id="subTabInventory">입출고관리</a>
+<a href="#" id="subTabProxy">대리주문/적립</a>
+<a href="#" id="subTabDashboard">대시보드</a>
+<a href="#" id="subTabMemberFull">전체회원목록</a>
+<a href="#" id="subTabInventoryFull">전체재고현황</a>
+<a href="#" id="subTabSaleLog">판매·입고이력</a>
+<a href="#" id="subTabBlacklist">🚫 IP차단관리</a>
+</nav>
+<div id="logoutRow" style="display:none; text-align:right; margin-top:6px;">
+<button class="small" id="adminLogoutBtn">관리자 로그아웃</button>
+</div>
+
+<div class="card" id="ordersCard" style="display:none;">
+<h2>입금 확인 대기 주문</h2>
+<button class="small" id="refreshBtn" style="margin-bottom:10px;">↻ 새로고침</button>
+<div id="ordersList" class="loading">불러오는 중...</div>
+</div>
+
+<div class="card" id="progressCard" style="display:none;">
+<h2>개봉상품 (방송 중 개봉 처리)</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+순번 순서대로 개봉하시면서 "개봉완료로 표시"를 누르면 그 주문이 공개 순서표에서 사라집니다.
+개봉완료된 주문의 양도 처리는 [양도상품] 탭에서 하실 수 있습니다.
+</p>
+<div class="reset-btn-row">
+<button type="button" id="resetQueueBtn">순서표 초기화</button>
+</div>
+<p style="font-size:11px; color:#C2185B; margin-top:-6px;">
+⚠ 초기화하면 현재 화면에 보이는 목록이 즉시 공개 순서표에서 사라집니다(되돌리기 불가). 주문 데이터 자체는 삭제되지 않습니다.
+</p>
+<button class="small" id="refreshProgressBtn" style="margin-bottom:10px;">↻ 새로고침</button>
+<button class="small ghost" id="progressSortToggleBtn" style="margin-bottom:10px; margin-left:6px;">정렬: 최신등록순</button>
+<div id="progressList" class="loading">불러오는 중...</div>
+<div id="progressPagination"></div>
+</div>
+
+<div class="card" id="transferCard" style="display:none;">
+<h2>양도상품 관리</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+개봉완료된 주문의 상품을 양도(중고거래) 등록하고, 양도가 수정 · 사진 첨부 · 양도완료(적립금지급) · 되돌리기 · 재뽑기를 처리합니다.
+</p>
+<div class="reset-btn-row">
+<button type="button" id="resetTransferBtn">양도리스트 초기화</button>
+</div>
+<p style="font-size:11px; color:#C2185B; margin-top:-6px;">
+⚠ 초기화하면 현재 화면에 보이는 양도완료 목록이 즉시 공개 양도 화면에서 사라집니다(되돌리기 불가). 주문 데이터 자체는 삭제되지 않습니다.
+</p>
+<button class="small" id="refreshTransferBtn" style="margin-bottom:10px;">↻ 새로고침</button>
+<input type="text" id="transferNicknameSearch" placeholder="🔍 닉네임 검색 (초성 검색 가능)" style="width:100%; box-sizing:border-box; margin-bottom:10px; padding:8px 10px; border:1px solid #ddd; border-radius:6px; font-size:14px;">
+<input type="text" id="transferProductSearch" placeholder="🔍 품명 검색 (닉네임 검색 결과 안에서 다시 좁혀줍니다, 초성 검색 가능)" style="width:100%; box-sizing:border-box; margin-bottom:10px; padding:8px 10px; border:1px solid #ddd; border-radius:6px; font-size:14px;">
+<div id="transferList" class="loading">불러오는 중...</div>
+<div id="transferAdminPagination"></div>
+</div>
+
+<div class="card" id="prepayCard" style="display:none;">
+<h2>선입금 적립 대기</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+회원이 신청한 선입금 내역입니다. 실제 입금을 확인한 뒤 [적립금적립]을 눌러주세요.
+</p>
+<button class="small" id="refreshPrepayBtn" style="margin-bottom:10px;">↻ 새로고침</button>
+<div id="prepayList" class="loading">불러오는 중...</div>
+</div>
+
+<div class="card" id="registerCard" style="display:none;">
+<h2>상품 등록 / 수정</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+아래에서 기존 상품을 선택하면 정보가 자동으로 채워집니다. 내용을 수정한 뒤 등록하기를 누르면 갱신됩니다.
+새 상품을 등록하려면 "➕ 새 상품 등록"을 선택한 채로 정보를 입력하세요.
+</p>
+
+<label for="regProductSearch">상품 선택 (입력하여 검색 가능, 예: ㅅ 입력 시 ㅅ포함 상품 리스트 표시)</label>
+<div class="autocomplete-wrap">
+<input type="text" id="regProductSearch" placeholder="➕ 새 상품 등록 (또는 기존 상품명/초성 검색)" autocomplete="off">
+<div id="regProductSuggestions" class="autocomplete-list" style="display:none;"></div>
+</div>
+<select id="regProductSelect" style="display:none;">
+<option value="">➕ 새 상품 등록</option>
+</select>
+
+<div id="regCurrentPhotoWrap" style="display:none; margin-top:10px;">
+<div style="font-size:12px; color:#888;">현재 등록된 사진 (새로 사진을 추가하면 전체가 아래에서 새로 고른 사진들로 교체됩니다)</div>
+<div id="regCurrentPhotoStrip" class="reg-photo-strip"></div>
+</div>
+
+<label for="regPhoto" style="margin-top:12px;">상품 사진 (여러 장 선택 가능, 개수 제한 없음 - 계속 추가하면 쌓입니다)</label>
+<input type="file" id="regPhoto" accept="image/*" multiple>
+<div id="regPreviewStrip" class="reg-photo-strip" style="display:none;"></div>
+<div id="regPhotoLimitWarning" style="display:none; font-size:12px; color:#C2185B; margin-top:-2px;"></div>
+
+<label for="regName">상품명 *</label>
+<input type="text" id="regName" placeholder="예: 베쓰 동화세상">
+
+<label for="regPrice" id="regPriceLabel">판매가(원) *</label>
+<input type="number" id="regPrice" min="0" placeholder="예: 12000">
+
+<div style="margin-top:12px; display:flex; align-items:center; gap:6px;">
+<input type="checkbox" id="regIncomingSoon" style="width:auto;">
+<label for="regIncomingSoon" style="margin:0; font-weight:normal;">입고예정 상품으로 등록 (아직 미판매, "입고예정" 안내만 표시)</label>
+</div>
+<div id="regIncomingSoonNote" style="display:none; font-size:12px; color:#888; margin-top:4px;">
+판매가/재고 입력 없이 등록할 수 있습니다. 실제 입고되면 이 상품을 다시 선택해 판매가와 재고를 입력하고 체크를 해제한 뒤 다시 등록하세요.
+</div>
+
+<div style="margin-top:12px; display:flex; align-items:center; gap:6px;">
+<input type="checkbox" id="regIsEvent" style="width:auto;">
+<label for="regIsEvent" style="margin:0; font-weight:normal;">🎉 이벤트 상품으로 표시</label>
+</div>
+<div style="margin-top:6px; display:flex; align-items:center; gap:6px;">
+<input type="checkbox" id="regIsNew" style="width:auto;">
+<label for="regIsNew" style="margin:0; font-weight:normal;">🆕 신상품/업데이트 상품으로 표시 (주문 사이트 상단에 고정 노출)</label>
+</div>
+<div style="margin-top:6px; display:flex; align-items:center; gap:6px;">
+<input type="checkbox" id="regIsNotSample" style="width:auto;">
+<label for="regIsNotSample" style="margin:0; font-weight:normal;">🚫 재고 1개여도 샘플 아님 (기본: 재고 1개면 자동으로 샘플 표시)</label>
+</div>
+
+<div id="regQtyWrap">
+<label for="regQty">초기 재고수량 (선택, 신규 등록 시에만 적용)</label>
+<input type="number" id="regQty" min="0" placeholder="0">
+<div id="regCnyWrap" style="display:none; margin-top:10px; padding:10px; background:#FFF8E1; border-radius:8px;">
+<div style="font-size:12px; color:#8a6d00; margin-bottom:6px;">⚠ 초기 재고수량을 입력했으면 위안단가/적용환율도 함께 입력해주세요. 빠뜨리면 원가가 0으로 기록되어, 나중에 이 재고를 판매할 때 매출이익이 실제보다 크게(판매금액 전액이 이익으로) 잡힙니다.</div>
+<label for="regCnyPrice">위안단가(CNY)</label>
+<input type="number" id="regCnyPrice" min="0" step="0.01" placeholder="예: 15.5">
+<label for="regRate">적용환율</label>
+<input type="number" id="regRate" min="0" step="0.01" placeholder="예: 195.3">
+</div>
+</div>
+<div id="regCurrentStockNote" style="display:none; font-size:12px; color:#888; margin-top:4px;"></div>
+
+<label for="regFullBoxUnits" style="margin-top:12px;">풀박스 개당 수량 (선택, 풀박스 구매 옵션을 쓰려면 입력)</label>
+<input type="number" id="regFullBoxUnits" min="0" placeholder="예: 12 (풀박스 1개 = 12개입)">
+<label for="regLooseBoxUnits">낱박스 개당 수량 (선택, 낱박스 구매 옵션을 쓰려면 입력)</label>
+<input type="number" id="regLooseBoxUnits" min="0" placeholder="예: 6 (낱박스 1개 = 6개입)">
+
+<button class="primary" id="registerBtn">상품 등록하기</button>
+<div id="registerMsg"></div>
+</div>
+
+<div class="card" id="memberCard" style="display:none;">
+<h2>회원 비밀번호 재설정</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+비밀번호는 암호화되어 저장되어 있어 기존 비밀번호를 확인할 수는 없지만, 아래에서 회원을 조회한 뒤 새 비밀번호로 재설정해줄 수 있습니다.
+회원 본인은 로그인 화면의 "비밀번호 찾기" 탭에서 직접 재설정할 수도 있습니다.
+</p>
+<label for="memberFindNickname">유튜브 닉네임</label>
+<input type="text" id="memberFindNickname" placeholder="정확한 닉네임 입력">
+<button class="primary" id="memberFindBtn">회원 조회</button>
+<div id="memberFindMsg"></div>
+
+<div id="memberFoundBox" style="display:none; margin-top:16px; padding-top:16px; border-top:1px solid #eee;">
+<div id="memberFoundInfo" style="font-size:14px; margin-bottom:10px;"></div>
+<label for="memberNewPassword">새 비밀번호 (4자 이상)</label>
+<input type="password" id="memberNewPassword" placeholder="새 비밀번호">
+<button class="primary" id="memberResetBtn">비밀번호 재설정</button>
+<div id="memberResetMsg"></div>
+</div>
+</div>
+
+<div class="card" id="shipmentAdminCard" style="display:none;">
+<h2>누적구매 기준액 수동 설정</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+기존 데이터(과거 구매 이력)를 반영할 때 사용합니다. 설정 시 기준일시가 현재로 갱신되며,
+이후 확정된 주문 금액만 누적에 더해집니다.
+</p>
+<label for="baselineNickname">유튜브 닉네임</label>
+<input type="text" id="baselineNickname" placeholder="정확한 닉네임 입력">
+<label for="baselinePhone">연락처 (선택, 확인용)</label>
+<input type="tel" id="baselinePhone" placeholder="010-0000-0000">
+<label for="baselineAmount">누적구매기준액(원)</label>
+<input type="number" id="baselineAmount" min="0" placeholder="예: 50000">
+<button class="primary" id="baselineSetBtn">기준액 설정</button>
+<div id="baselineMsg"></div>
+
+<h2 style="margin-top:22px;">채널/전화 등 별도연락 - 대리 출고완료 입력</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+사이트 출고요청 없이 카톡채널 등으로 따로 연락받아 처리한 출고를 여기서 등록하면, 정식
+출고요청을 발송완료 처리한 것과 동일하게 그 회원의 누적구매실적(배송비 무료 기준액)이
+자동으로 초기화됩니다.
+</p>
+<label for="proxyShipNickname">유튜브 닉네임 * (등록된 회원)</label>
+<input type="text" id="proxyShipNickname" placeholder="닉네임 입력 또는 초성 검색" autocomplete="off">
+<div id="proxyShipNicknameSuggestions" class="autocomplete-list" style="display:none;"></div>
+<label for="proxyShipType">출고 방식</label>
+<select id="proxyShipType">
+<option value="일반출고">일반출고 (양도중인 상품 제외)</option>
+<option value="일괄출고">일괄출고 (양도중인 상품 포함)</option>
+</select>
+<label for="proxyShipTrackingNo">송장번호 (선택)</label>
+<input type="text" id="proxyShipTrackingNo" placeholder="송장번호가 있으면 입력">
+<button class="primary" id="proxyShipSubmitBtn">대리 출고완료 등록</button>
+<div id="proxyShipMsg"></div>
+
+<h2 style="margin-top:22px;">출고요청 목록</h2>
+<div class="data-table-toolbar">
+<input type="text" id="shipmentSearch" placeholder="닉네임 검색">
+<select id="shipmentStatusFilter">
+<option value="all">전체</option>
+<option value="접수">접수만</option>
+<option value="발송완료">발송완료만</option>
+</select>
+<button class="small" id="refreshShipmentBtn">↻ 새로고침</button>
+</div>
+<div id="shipmentList" class="loading">불러오는 중...</div>
+<div class="data-table-summary" id="shipmentSummary"></div>
+</div>
+
+<div class="card" id="inventoryCard" style="display:none;">
+<h2>입고 등록</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+Cloudflare D1 전환 후에는 구글시트 "입고입력" 대신 여기서 입고를 등록합니다. 위안단가/적용환율을 입력하면
+재고관리의 원가(개당,평균)가 자동으로 이동평균 방식으로 갱신됩니다. 재고관리에 없는 제품명이면 새 상품으로 자동 등록됩니다.
+</p>
+<label for="stockInName">제품명 * (기존 상품명 또는 신규 제품명)</label>
+<div class="autocomplete-wrap">
+<input type="text" id="stockInName" placeholder="제품명 입력 또는 초성 검색" autocomplete="off">
+<div id="stockInNameSuggestions" class="autocomplete-list" style="display:none;"></div>
+</div>
+<label for="stockInQty">입고수량 *</label>
+<input type="number" id="stockInQty" min="1" placeholder="예: 50">
+<label for="stockInCnyPrice">위안단가(CNY) *</label>
+<input type="number" id="stockInCnyPrice" min="0" step="0.01" placeholder="예: 15.5">
+<label for="stockInRate">적용환율 *</label>
+<input type="number" id="stockInRate" min="0" step="0.01" placeholder="예: 195.3">
+<label for="stockInDate">입고일 (선택, 비우면 지금 시각)</label>
+<input type="date" id="stockInDate">
+<button class="primary" id="stockInSubmitBtn">입고 등록</button>
+<div id="stockInMsg"></div>
+
+<h2 style="margin-top:22px;">오프라인 판매 등록</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+매장/현장 등 웹주문을 거치지 않은 오프라인 판매를 등록합니다 (구글시트 "판매입력" 대체). 재고가 즉시 차감됩니다.
+</p>
+<label for="saleInputName">제품명 *</label>
+<div class="autocomplete-wrap">
+<input type="text" id="saleInputName" placeholder="제품명 입력 또는 초성 검색" autocomplete="off">
+<div id="saleInputNameSuggestions" class="autocomplete-list" style="display:none;"></div>
+</div>
+<label for="saleInputQty">판매수량 *</label>
+<input type="number" id="saleInputQty" min="1" placeholder="예: 2">
+<label for="saleInputPrice">판매단가(원) *</label>
+<input type="number" id="saleInputPrice" min="0" placeholder="예: 12000">
+<label for="saleInputDate">판매일 (선택, 비우면 지금 시각)</label>
+<input type="date" id="saleInputDate">
+<button class="primary" id="saleInputSubmitBtn">오프라인 판매 등록</button>
+<div id="saleInputMsg"></div>
+</div>
+
+<div class="card" id="proxyCard" style="display:none;">
+<h2>관리자 대리주문</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+고객을 대신해 관리자가 직접 주문을 등록합니다. 등록 즉시 입금확인 없이 바로 확정 처리되며(재고 자동 차감),
+순서표에도 바로 반영됩니다.
+</p>
+<label for="proxyNickname">유튜브 닉네임 * (입력 시 등록된 회원 목록에서 검색됩니다, 예: ㅅ 입력 시 새우/서우/성 등)</label>
+<div class="autocomplete-wrap">
+<input type="text" id="proxyNickname" placeholder="닉네임 입력 또는 초성 검색" autocomplete="off">
+<div id="proxyNicknameSuggestions" class="autocomplete-list" style="display:none;"></div>
+</div>
+<label for="proxyPhone">연락처 *</label>
+<input type="tel" id="proxyPhone" placeholder="010-0000-0000">
+<label for="proxyDepositor">입금자명 (선택, 비우면 닉네임과 동일)</label>
+<input type="text" id="proxyDepositor" placeholder="입금자명">
+
+<div id="proxyItemsWrap" style="margin-top:14px;"></div>
+<button type="button" class="small ghost" id="proxyAddItemBtn" style="margin-top:8px;">+ 상품 추가</button>
+
+<div id="proxyOrderTotal" style="text-align:right; font-weight:bold; color:#C2185B; margin-top:10px;"></div>
+<button class="primary" id="proxyOrderSubmitBtn" style="margin-top:10px;">대리주문 등록</button>
+<div id="proxyOrderMsg"></div>
+</div>
+
+<div class="card" id="proxyCreditCard" style="display:none;">
+<h2>관리자 대리적립</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+구매와 무관하게 회원의 적립금을 직접 지급하거나 차감합니다. 금액을 양수로 입력하면 지급, 음수로 입력하면 차감됩니다.
+</p>
+<label for="proxyCreditNickname">유튜브 닉네임 * (입력 시 등록된 회원 목록에서 검색됩니다)</label>
+<div class="autocomplete-wrap">
+<input type="text" id="proxyCreditNickname" placeholder="닉네임 입력 또는 초성 검색" autocomplete="off">
+<div id="proxyCreditNicknameSuggestions" class="autocomplete-list" style="display:none;"></div>
+</div>
+<label for="proxyCreditAmount">금액(원) *</label>
+<input type="number" id="proxyCreditAmount" placeholder="지급: 양수, 차감: 음수 (예: 5000 또는 -5000)">
+<label for="proxyCreditNote">사유 *</label>
+<input type="text" id="proxyCreditNote" placeholder="예: 방송 이벤트 당첨">
+<button class="primary" id="proxyCreditSubmitBtn">적립금 지급/차감</button>
+<div id="proxyCreditMsg"></div>
+</div>
+
+<div class="card" id="dashboardCard" style="display:none;">
+<h2>📊 대시보드</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+구글시트 '대시보드' 시트를 대체하는 화면입니다. 매출/이익은 오프라인 판매 등록과 주문 확정(입금확인) 시점에 집계됩니다.
+</p>
+<button class="small" id="refreshDashboardBtn" style="margin-bottom:6px;">↻ 새로고침</button>
+<div id="dashboardBody" class="loading">불러오는 중...</div>
+</div>
+
+<div class="card" id="memberFullCard" style="display:none;">
+<h2>👥 전체 회원목록</h2>
+<div class="data-table-toolbar">
+<input type="text" id="memberFullSearch" placeholder="닉네임/연락처/이름 검색">
+<select id="memberFullSort">
+<option value="joinedDesc">최근가입순</option>
+<option value="joinedAsc">가입일 오래된순</option>
+<option value="lastLoginDesc">최근로그인순</option>
+<option value="creditDesc">적립금 많은순</option>
+<option value="nickname">닉네임순</option>
+</select>
+<button class="small" id="refreshMemberFullBtn">↻ 새로고침</button>
+</div>
+<div id="memberFullBody" class="loading">불러오는 중...</div>
+<div class="data-table-summary" id="memberFullSummary"></div>
+</div>
+
+<div class="card" id="inventoryFullCard" style="display:none;">
+<h2>📦 전체 재고현황</h2>
+<div class="data-table-toolbar">
+<input type="text" id="inventoryFullSearch" placeholder="상품명 검색">
+<select id="inventoryFullSort">
+<option value="stockAsc">재고 적은순</option>
+<option value="stockDesc">재고 많은순</option>
+<option value="valueDesc">재고금액 많은순</option>
+<option value="stockinDesc">최근입고일순</option>
+<option value="name">상품명순</option>
+</select>
+<label class="chk"><input type="checkbox" id="inventoryFullLowOnly"> 재고부족만</label>
+<button class="small" id="refreshInventoryFullBtn">↻ 새로고침</button>
+</div>
+<div id="inventoryFullBody" class="loading">불러오는 중...</div>
+<div class="data-table-summary" id="inventoryFullSummary"></div>
+</div>
+
+<div class="card" id="saleLogCard" style="display:none;">
+<h2>🧾 판매·입고 이력</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">최근 200건까지 보여줍니다 (구글시트 '판매기록'/'입고기록' 시트 대체).</p>
+<div class="subtab-toggle">
+<button type="button" id="saleLogToggleSale" class="active">판매기록</button>
+<button type="button" id="saleLogToggleStockin">입고기록</button>
+</div>
+<div class="data-table-toolbar">
+<input type="text" id="saleLogSearch" placeholder="상품명 검색">
+<button class="small" id="refreshSaleLogBtn">↻ 새로고침</button>
+</div>
+<div id="saleLogBody" class="loading">불러오는 중...</div>
+<div class="data-table-summary" id="saleLogSummary"></div>
+</div>
+
+<div class="card" id="blacklistCard" style="display:none;">
+<h2>🚫 IP 차단관리</h2>
+<p style="font-size:12px; color:#888; margin-top:-4px;">
+악의적으로 주문/출고요청 기능을 반복 사용하는 접속을 IP 단위로 차단합니다. 전체회원목록 탭에서
+회원의 최근접속 IP를 확인하고 그 자리에서 바로 차단할 수도 있습니다. 차단된 IP는 로그인/주문/
+출고요청 등 고객 기능을 전혀 사용할 수 없게 됩니다(관리자 페이지 자체 이용에는 영향 없음).
+</p>
+<div class="data-table-toolbar">
+<input type="text" id="blacklistIpInput" placeholder="차단할 IP 주소 (예: 123.45.67.89)" style="flex:2;">
+<input type="text" id="blacklistReasonInput" placeholder="사유 (선택)" style="flex:2;">
+<button class="primary small" id="blacklistAddBtn">🚫 차단 추가</button>
+<button class="small" id="refreshBlacklistBtn">↻ 새로고침</button>
+</div>
+<div id="blacklistMsg"></div>
+<div id="blacklistBody" class="loading">불러오는 중...</div>
+</div>
+</div>
+
+<script src="config.js"></script>
+<script>
+var ADMIN_SESSION_KEY = "monihouse_admin_pass";
+var adminPass = "";
+
+function escapeHtml(s) {
+return String(s).replace(/[&<>"']/g, function (c) {
+return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+});
+}
+
+// ==================== 초성(chosung) 검색 유틸 ====================
+var CHOSUNG_LIST = ["ㄱ","ㄲ","ㄴ","ㄷ","ㄸ","ㄹ","ㅁ","ㅂ","ㅃ","ㅅ","ㅆ","ㅇ","ㅈ","ㅉ","ㅊ","ㅋ","ㅌ","ㅍ","ㅎ"];
+var CHOSUNG_SET = {};
+CHOSUNG_LIST.forEach(function (c) { CHOSUNG_SET[c] = true; });
+
+/** 문자열을 초성만 뽑아낸 문자열로 변환한다. 한글 완성형이 아닌 문자(초성 자모 포함)는 그대로 둔다. */
+function toChosung(str) {
+var result = "";
+for (var i = 0; i < str.length; i++) {
+var code = str.charCodeAt(i) - 0xAC00;
+if (code >= 0 && code <= 11171) {
+result += CHOSUNG_LIST[Math.floor(code / 588)];
+} else {
+result += str[i];
+}
+}
+return result;
+}
+
+/** query가 모두 초성 자모로만 이루어져 있는지 확인한다. */
+function isChosungOnly(query) {
+if (!query) return false;
+for (var i = 0; i < query.length; i++) {
+if (!CHOSUNG_SET[query[i]]) return false;
+}
+return true;
+}
+
+/** name이 query와 일치하는지 검사한다: query가 초성만이면 초성 비교, 아니면 일반 부분일치(대소문자 무시). */
+function chosungOrSubstringMatch(name, query) {
+if (!query) return true;
+if (!name) return false;
+var q = query.trim();
+if (!q) return true;
+if (isChosungOnly(q)) {
+return toChosung(name).indexOf(q) !== -1;
+}
+return name.toLowerCase().indexOf(q.toLowerCase()) !== -1;
+}
+
+// ==================== 자동완성 드롭다운 공통 유틸 (전역 클릭 리스너 1개로 위임, 렌더 반복시 리스너 누적 방지) ====================
+function openAutocomplete(input, box) {
+box.style.display = "block";
+}
+function closeAutocomplete(box) {
+box.style.display = "none";
+}
+document.addEventListener("click", function (e) {
+var openLists = document.querySelectorAll(".autocomplete-list");
+Array.prototype.forEach.call(openLists, function (box) {
+if (box.style.display === "none") return;
+var wrap = box.closest ? box.closest(".autocomplete-wrap") : null;
+if (wrap && wrap.contains(e.target)) return;
+box.style.display = "none";
+});
+}, true);
+
+if (!isConfigured()) {
+document.getElementById("configWarning").style.display = "block";
+}
+
+function enterAdmin(pass, orders) {
+adminPass = pass;
+localStorage.setItem(ADMIN_SESSION_KEY, pass);
+document.getElementById("loginCard").style.display = "none";
+document.getElementById("adminSubNav").style.display = "flex";
+document.getElementById("logoutRow").style.display = "block";
+document.getElementById("ordersCard").style.display = "block";
+loadOrders();
+}
+
+document.getElementById("adminLogoutBtn").onclick = function () {
+localStorage.removeItem(ADMIN_SESSION_KEY);
+location.reload();
+};
+
+document.getElementById("loginBtn").onclick = async function () {
+var pass = document.getElementById("passInput").value;
+if (!pass) return;
+var btn = document.getElementById("loginBtn");
+btn.disabled = true;
+btn.textContent = "확인 중...";
+try {
+var res = await apiGet("orders", { pass: pass });
+if (!res.ok) {
+document.getElementById("loginMsg").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "비밀번호가 틀렸습니다.") + '</div>';
+btn.disabled = false;
+btn.textContent = "확인";
+return;
+}
+enterAdmin(pass, res.orders);
+} catch (err) {
+document.getElementById("loginMsg").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+btn.disabled = false;
+btn.textContent = "확인";
+}
+};
+
+// 저장된 관리자 로그인이 있으면 자동 로그인 시도 (item5: 로그인 유지)
+(async function tryAutoLogin() {
+var saved = localStorage.getItem(ADMIN_SESSION_KEY);
+if (!saved || !isConfigured()) return;
+try {
+var res = await apiGet("orders", { pass: saved });
+if (res.ok) enterAdmin(saved, res.orders);
+} catch (err) { /* 무시하고 로그인 화면 유지 */ }
+})();
+
+document.getElementById("refreshBtn").onclick = loadOrders;
+
+async function loadOrders() {
+document.getElementById("ordersList").innerHTML = '<div class="loading">불러오는 중...</div>';
+try {
+var res = await apiGet("orders", { pass: adminPass });
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+var autoConfirmed = [];
+try {
+var res2 = await apiGet("confirmedOrders", { pass: adminPass });
+if (res2.ok) {
+autoConfirmed = (res2.orders || []).filter(function (o) { return o.autoConfirmedByCredit && !o.opened; });
+}
+} catch (err2) { /* 배너용 조회 실패는 조용히 무시, 대기 주문 목록은 정상 표시 */ }
+renderOrders(res.orders || [], autoConfirmed);
+} catch (err) {
+document.getElementById("ordersList").innerHTML =
+'<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+
+function renderOrders(orders, autoConfirmed) {
+var el = document.getElementById("ordersList");
+var bannerHtml = "";
+if (autoConfirmed && autoConfirmed.length) {
+bannerHtml =
+'<div class="auto-confirm-banner" style="margin-bottom:14px; background:#E8F0FE; border:1px solid #90CAF9; border-radius:8px; padding:10px 12px;">' +
+'<div style="font-weight:bold; color:#1565C0; margin-bottom:6px;">💳 적립금 전액결제로 자동확정된 주문 (' + autoConfirmed.length + '건, 별도 입금확인 불필요 — 개봉상품 탭에서 처리)</div>' +
+autoConfirmed.map(function (o) {
+var itemsText = o.items.map(function (it) { return it.name + ' x' + it.qty; }).join(", ");
+return '<div style="font-size:13px; color:#333; padding:3px 0;">순번 ' + escapeHtml(String(o.queueNo)) + ' · <b>' + escapeHtml(o.nickname) + '</b> · ' + escapeHtml(itemsText) + ' · ' + formatKRW(o.totalAmount || 0) + '</div>';
+}).join("") +
+'</div>';
+}
+if (!orders.length) {
+el.innerHTML = bannerHtml || '<div class="empty">입금 확인 대기 중인 주문이 없습니다.</div>';
+return;
+}
+el.innerHTML = bannerHtml;
+orders.forEach(function (o) {
+var card = document.createElement("div");
+card.className = "order-card";
+var itemsHtml = o.items.map(function (it) {
+var typeLabel = it.purchaseType && it.purchaseType !== "개당"
+? ' [' + escapeHtml(it.purchaseType) + ' ' + it.purchaseUnitQty + ' · 총 ' + it.qty + '개]'
+: ' x ' + it.qty;
+return '<div>' + escapeHtml(it.name) + typeLabel + ' = ' + formatKRW(it.amount) + '</div>';
+}).join("");
+var dt = o.datetime ? new Date(o.datetime).toLocaleString("ko-KR") : "";
+var creditHtml = o.creditUsed > 0
+? '<div style="font-size:13px; color:#2E7D32;">적립금 사용 -' + formatKRW(o.creditUsed) + ' → 실입금 필요액 ' + formatKRW(o.dueAmount) + '</div>'
+: '';
+card.innerHTML =
+'<div class="head"><span>' + dt + '</span><span>주문번호 ' + escapeHtml(String(o.orderNo)) + '</span></div>' +
+'<div style="margin-top:6px;"><b>' + escapeHtml(o.nickname) + '</b> · 입금자명: ' + escapeHtml(o.depositor) + ' · ' + escapeHtml(o.phone) + '</div>' +
+'<div class="items">' + itemsHtml + '</div>' +
+creditHtml +
+'<div class="total">상품 합계 ' + formatKRW(o.total) + '</div>' +
+(o.needsCashReceipt
+? '<div class="cash-receipt-row" style="margin-top:6px; display:flex; align-items:center; gap:6px; font-size:13px; color:#B36B00; background:#FFF7E6; padding:6px 8px; border-radius:6px;">' +
+'<span>🧾 현금영수증 발급대상 (10만원 이상)</span>' +
+'<label style="margin-left:auto; display:flex; align-items:center; gap:4px; font-weight:normal; color:#333; cursor:pointer;">' +
+'<input type="checkbox" class="cash-receipt-checkbox"' + (o.cashReceiptIssued ? ' checked' : '') + '> 발급완료' +
+'</label>' +
+'</div>'
+: '') +
+'<div class="btn-row">' +
+'<button class="primary confirm-btn" style="flex:1;">입금확인</button>' +
+'<button class="ghost cancel-btn" style="flex:1;">입금취소</button>' +
+'</div>' +
+'<div class="msg-area"></div>';
+
+var cashReceiptCheckbox = card.querySelector(".cash-receipt-checkbox");
+if (cashReceiptCheckbox) {
+cashReceiptCheckbox.onchange = async function () {
+var checked = cashReceiptCheckbox.checked;
+cashReceiptCheckbox.disabled = true;
+try {
+var res = await apiPost({ action: "setCashReceiptIssued", orderNo: o.orderNo, issued: checked, pass: adminPass });
+if (!res.ok) {
+cashReceiptCheckbox.checked = !checked;
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+}
+} catch (err) {
+cashReceiptCheckbox.checked = !checked;
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+cashReceiptCheckbox.disabled = false;
+}
+};
+}
+
+var confirmBtn = card.querySelector(".confirm-btn");
+confirmBtn.onclick = async function () {
+confirmBtn.disabled = true;
+confirmBtn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: "confirmOrder", orderNo: o.orderNo, pass: adminPass });
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+confirmBtn.disabled = false;
+confirmBtn.textContent = "입금확인";
+return;
+}
+card.querySelector(".msg-area").innerHTML =
+'<div class="msg success">✅ 순번 ' + res.queueNo + '번으로 배정되었습니다. (재고 자동 차감됨)</div>';
+confirmBtn.style.display = "none";
+var cancelBtnEl = card.querySelector(".cancel-btn");
+if (cancelBtnEl) cancelBtnEl.style.display = "none";
+} catch (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+confirmBtn.disabled = false;
+confirmBtn.textContent = "입금확인";
+}
+};
+
+var cancelBtn = card.querySelector(".cancel-btn");
+cancelBtn.onclick = async function () {
+if (!cancelBtn.classList.contains("confirming")) {
+cancelBtn.classList.add("confirming");
+cancelBtn.textContent = "정말 취소? (다시 클릭)";
+setTimeout(function () {
+if (cancelBtn.classList.contains("confirming")) {
+cancelBtn.classList.remove("confirming");
+cancelBtn.textContent = "입금취소";
+}
+}, 4000);
+return;
+}
+cancelBtn.classList.remove("confirming");
+cancelBtn.disabled = true;
+cancelBtn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: "adminCancelOrder", orderNo: o.orderNo, pass: adminPass });
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+cancelBtn.disabled = false;
+cancelBtn.textContent = "입금취소";
+return;
+}
+card.querySelector(".msg-area").innerHTML = '<div class="msg success">✅ 주문이 취소되었습니다.</div>';
+confirmBtn.style.display = "none";
+cancelBtn.style.display = "none";
+setTimeout(function () { card.remove(); }, 800);
+} catch (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+cancelBtn.disabled = false;
+cancelBtn.textContent = "입금취소";
+}
+};
+
+el.appendChild(card);
+});
+}
+
+// ==================== 서브 탭 전환 ====================
+var subTabs = {
+orders: { link: "subTabOrders", card: "ordersCard" },
+progress: { link: "subTabProgress", card: "progressCard" },
+transfer: { link: "subTabTransfer", card: "transferCard" },
+prepay: { link: "subTabPrepay", card: "prepayCard" },
+register: { link: "subTabRegister", card: "registerCard" },
+member: { link: "subTabMember", card: "memberCard" },
+shipment: { link: "subTabShipment", card: "shipmentAdminCard" },
+inventory: { link: "subTabInventory", card: "inventoryCard" },
+proxy: { link: "subTabProxy", card: ["proxyCard", "proxyCreditCard"] },
+dashboard: { link: "subTabDashboard", card: "dashboardCard" },
+memberFull: { link: "subTabMemberFull", card: "memberFullCard" },
+inventoryFull: { link: "subTabInventoryFull", card: "inventoryFullCard" },
+saleLog: { link: "subTabSaleLog", card: "saleLogCard" },
+blacklist: { link: "subTabBlacklist", card: "blacklistCard" }
+};
+function showSubTab(key) {
+Object.keys(subTabs).forEach(function (k) {
+var t = subTabs[k];
+document.getElementById(t.link).classList.toggle("active", k === key);
+var cards = Array.isArray(t.card) ? t.card : [t.card];
+cards.forEach(function (cardId) {
+document.getElementById(cardId).style.display = (k === key) ? "block" : "none";
+});
+});
+if (key === "progress") loadProgress();
+if (key === "transfer") loadTransferList();
+if (key === "prepay") loadPrepay();
+if (key === "register") loadAdminProducts();
+if (key === "shipment") loadShipmentAdmin();
+if (key === "inventory") loadInventoryProducts();
+if (key === "proxy") { loadProxyProducts(); loadAllMembersForAutocomplete(); }
+if (key === "dashboard") loadDashboard();
+if (key === "memberFull") loadMemberFull();
+if (key === "inventoryFull") loadInventoryFull();
+if (key === "saleLog") loadSaleLog();
+if (key === "blacklist") loadBlacklist();
+}
+document.getElementById("subTabOrders").onclick = function (e) { e.preventDefault(); showSubTab("orders"); };
+document.getElementById("subTabProgress").onclick = function (e) { e.preventDefault(); showSubTab("progress"); };
+document.getElementById("subTabTransfer").onclick = function (e) { e.preventDefault(); showSubTab("transfer"); };
+document.getElementById("subTabPrepay").onclick = function (e) { e.preventDefault(); showSubTab("prepay"); };
+document.getElementById("subTabRegister").onclick = function (e) { e.preventDefault(); showSubTab("register"); };
+document.getElementById("subTabMember").onclick = function (e) { e.preventDefault(); showSubTab("member"); };
+document.getElementById("subTabShipment").onclick = function (e) { e.preventDefault(); showSubTab("shipment"); };
+document.getElementById("subTabInventory").onclick = function (e) { e.preventDefault(); showSubTab("inventory"); };
+document.getElementById("subTabProxy").onclick = function (e) { e.preventDefault(); showSubTab("proxy"); };
+document.getElementById("subTabDashboard").onclick = function (e) { e.preventDefault(); showSubTab("dashboard"); };
+document.getElementById("subTabMemberFull").onclick = function (e) { e.preventDefault(); showSubTab("memberFull"); };
+document.getElementById("subTabInventoryFull").onclick = function (e) { e.preventDefault(); showSubTab("inventoryFull"); };
+document.getElementById("subTabSaleLog").onclick = function (e) { e.preventDefault(); showSubTab("saleLog"); };
+document.getElementById("subTabBlacklist").onclick = function (e) { e.preventDefault(); showSubTab("blacklist"); };
+
+// ==================== 개봉상품 (개봉완료 처리 전용) ====================
+document.getElementById("refreshProgressBtn").onclick = loadProgress;
+
+var PROGRESS_PAGE_SIZE = 10;
+var currentProgressPage = 1;
+var progressOrdersCache = [];
+var progressSortMode = "date"; // "date" = 최신등록순(기본), "queue" = 순번순
+
+async function loadProgress() {
+document.getElementById("progressList").innerHTML = '<div class="loading">불러오는 중...</div>';
+try {
+var res = await apiGet("confirmedOrders", { pass: adminPass });
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+progressOrdersCache = res.orders || [];
+sortProgressOrders();
+renderProgress();
+} catch (err) {
+document.getElementById("progressList").innerHTML =
+'<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+document.getElementById("progressPagination").innerHTML = "";
+}
+}
+
+function sortProgressOrders() {
+if (progressSortMode === "date") {
+progressOrdersCache.sort(function (a, b) {
+var da = a.datetime ? new Date(a.datetime).getTime() : 0;
+var db = b.datetime ? new Date(b.datetime).getTime() : 0;
+return db - da; // 최신 등록 먼저
+});
+} else {
+progressOrdersCache.sort(function (a, b) { return Number(a.queueNo) - Number(b.queueNo); });
+}
+}
+
+document.getElementById("progressSortToggleBtn").onclick = function () {
+progressSortMode = (progressSortMode === "date") ? "queue" : "date";
+this.textContent = "정렬: " + (progressSortMode === "date" ? "최신등록순" : "순번순");
+currentProgressPage = 1;
+sortProgressOrders();
+renderProgress();
+};
+
+function renderProgress() {
+var el = document.getElementById("progressList");
+var orders = progressOrdersCache;
+if (!orders.length) {
+el.innerHTML = '<div class="empty">입금 확인된 주문이 아직 없습니다.</div>';
+document.getElementById("progressPagination").innerHTML = "";
+return;
+}
+var totalPages = Math.max(1, Math.ceil(orders.length / PROGRESS_PAGE_SIZE));
+if (currentProgressPage > totalPages) currentProgressPage = totalPages;
+if (currentProgressPage < 1) currentProgressPage = 1;
+var startIdx = (currentProgressPage - 1) * PROGRESS_PAGE_SIZE;
+var pageItems = orders.slice(startIdx, startIdx + PROGRESS_PAGE_SIZE);
+
+el.innerHTML = "";
+pageItems.forEach(function (o) {
+var itemsText = o.items.map(function (it) {
+return it.purchaseType && it.purchaseType !== "개당"
+? it.name + " " + it.purchaseType + " " + it.purchaseUnitQty + "(" + it.qty + "개)"
+: it.name + " x" + it.qty;
+}).join(", ");
+var card = document.createElement("div");
+card.className = "order-card";
+if (o.opened) card.style.opacity = "0.85";
+
+var statusTag = o.opened ? "개봉완료" : "대기중";
+var openedDateText = o.opened && o.openedTime ? new Date(o.openedTime).toLocaleString("ko-KR") : "";
+
+card.innerHTML =
+'<div class="head"><span>순번 ' + escapeHtml(String(o.queueNo)) + '</span><span>' + statusTag + '</span></div>' +
+'<div style="margin-top:6px;"><b>' + escapeHtml(o.nickname) + '</b></div>' +
+'<div class="items"><div>' + escapeHtml(itemsText) + '</div><div style="color:#888; font-size:12px;">합계 ' + formatKRW(o.totalAmount || 0) + '</div></div>' +
+(openedDateText ? '<div style="color:#888; font-size:11px; margin-top:-4px; margin-bottom:6px;">개봉일시: ' + escapeHtml(openedDateText) + '</div>' : '') +
+(o.autoConfirmedByCredit
+? '<div class="auto-confirm-row" style="margin-bottom:6px; font-size:13px; color:#1565C0; background:#E8F0FE; padding:6px 8px; border-radius:6px;">' +
+'💳 적립금 전액결제로 자동확정된 주문입니다 (별도 입금확인 없음)' +
+'</div>'
+: '') +
+(o.needsCashReceipt
+? '<div class="cash-receipt-row" style="margin-bottom:6px; display:flex; align-items:center; gap:6px; font-size:13px; color:#B36B00; background:#FFF7E6; padding:6px 8px; border-radius:6px;">' +
+'<span>🧾 현금영수증 발급대상 (10만원 이상)</span>' +
+'<label style="margin-left:auto; display:flex; align-items:center; gap:4px; font-weight:normal; color:#333; cursor:pointer;">' +
+'<input type="checkbox" class="cash-receipt-checkbox"' + (o.cashReceiptIssued ? ' checked' : '') + '> 발급완료' +
+'</label>' +
+'</div>'
+: '') +
+'<div style="display:flex; gap:6px;">' +
+'<button class="' + (o.opened ? "ghost" : "primary") + ' toggle-btn" style="flex:1;">' + (o.opened ? "되돌리기" : "개봉완료로 표시") + '</button>' +
+'<button class="ghost cancel-confirmed-btn" style="color:#C62828; border-color:#FFCDD2;">❌ 주문취소</button>' +
+'</div>' +
+'<div class="msg-area"></div>';
+
+var cashReceiptCheckbox2 = card.querySelector(".cash-receipt-checkbox");
+if (cashReceiptCheckbox2) {
+cashReceiptCheckbox2.onchange = async function () {
+var checked = cashReceiptCheckbox2.checked;
+cashReceiptCheckbox2.disabled = true;
+try {
+var res = await apiPost({ action: "setCashReceiptIssued", orderNo: o.orderNo, issued: checked, pass: adminPass });
+if (!res.ok) {
+cashReceiptCheckbox2.checked = !checked;
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+}
+} catch (err) {
+cashReceiptCheckbox2.checked = !checked;
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+cashReceiptCheckbox2.disabled = false;
+}
+};
+}
+
+var toggleBtn = card.querySelector(".toggle-btn");
+toggleBtn.onclick = async function () {
+toggleBtn.disabled = true;
+toggleBtn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: "setOrderOpened", orderNo: o.orderNo, opened: !o.opened, pass: adminPass });
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+toggleBtn.disabled = false;
+toggleBtn.textContent = o.opened ? "되돌리기" : "개봉완료로 표시";
+return;
+}
+loadProgress();
+} catch (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+toggleBtn.disabled = false;
+toggleBtn.textContent = o.opened ? "되돌리기" : "개봉완료로 표시";
+}
+};
+
+var cancelConfirmedBtn = card.querySelector(".cancel-confirmed-btn");
+cancelConfirmedBtn.onclick = function () {
+showAdminConfirmModal(
+"⚠ 입금확인된 주문 취소",
+"'" + o.nickname + "'님의 주문(" + itemsText + ")을 취소할까요?\n\n재고가 원래대로 복구되고, 사용한 적립금은 환불됩니다.\n(양도 관련 주문/이미 개봉된 주문도 취소는 가능하나, 양도 등록/완료된 건은 취소되지 않습니다)",
+function () {
+doCancelConfirmedOrder(o.orderNo, card, cancelConfirmedBtn);
+}
+);
+};
+
+el.appendChild(card);
+});
+
+renderProgressPagination(totalPages);
+}
+
+async function doCancelConfirmedOrder(orderNo, card, btn) {
+btn.disabled = true;
+btn.textContent = "취소 처리 중...";
+try {
+var res = await apiPost({ action: "adminCancelConfirmedOrder", orderNo: orderNo, pass: adminPass });
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "취소 실패") + '</div>';
+btn.disabled = false;
+btn.textContent = "❌ 주문취소";
+return;
+}
+loadProgress();
+} catch (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+btn.disabled = false;
+btn.textContent = "❌ 주문취소";
+}
+}
+
+/** 관리자 페이지 공용 확인 팝업 (destructive action용). onConfirm은 "확인" 클릭 시에만 호출된다. */
+function showAdminConfirmModal(title, message, onConfirm) {
+var overlay = document.createElement("div");
+overlay.className = "confirm-modal-overlay";
+overlay.innerHTML =
+'<div class="confirm-modal-box">' +
+'<h3>' + escapeHtml(title) + '</h3>' +
+'<p>' + escapeHtml(message) + '</p>' +
+'<div class="confirm-modal-actions">' +
+'<button class="cancel-btn" id="adminConfirmCancelBtn">취소</button>' +
+'<button class="ok-btn" id="adminConfirmOkBtn">확인</button>' +
+'</div></div>';
+document.body.appendChild(overlay);
+function close() { document.body.removeChild(overlay); }
+document.getElementById("adminConfirmCancelBtn").onclick = close;
+overlay.onclick = function (e) { if (e.target === overlay) close(); };
+document.getElementById("adminConfirmOkBtn").onclick = function () {
+close();
+onConfirm();
+};
+}
+
+function renderProgressPagination(totalPages) {
+var el = document.getElementById("progressPagination");
+if (totalPages <= 1) { el.innerHTML = ""; return; }
+el.innerHTML = '<div style="display:flex; align-items:center; justify-content:center; gap:12px; margin-top:12px;">' +
+'<button type="button" class="ghost progress-page-prev-btn" style="padding:6px 14px;"' + (currentProgressPage <= 1 ? ' disabled' : '') + '>이전</button>' +
+'<span style="font-size:13px; color:#666;">' + currentProgressPage + ' / ' + totalPages + '</span>' +
+'<button type="button" class="ghost progress-page-next-btn" style="padding:6px 14px;"' + (currentProgressPage >= totalPages ? ' disabled' : '') + '>다음</button>' +
+'</div>';
+var prevBtn = el.querySelector(".progress-page-prev-btn");
+var nextBtn = el.querySelector(".progress-page-next-btn");
+if (prevBtn) prevBtn.addEventListener("click", function () {
+if (currentProgressPage > 1) { currentProgressPage--; renderProgress(); }
+});
+if (nextBtn) nextBtn.addEventListener("click", function () {
+currentProgressPage++; renderProgress();
+});
+}
+
+// ==================== 양도상품 (양도 등록/관리 전용) ====================
+document.getElementById("refreshTransferBtn").onclick = loadTransferList;
+
+var TRANSFER_ADMIN_PAGE_SIZE = 10;
+var currentTransferAdminPage = 1;
+var transferOrdersCache = [];
+var transferNicknameQuery = "";
+var transferProductQuery = "";
+
+document.getElementById("transferNicknameSearch").oninput = function () {
+transferNicknameQuery = this.value;
+currentTransferAdminPage = 1;
+renderTransferList();
+};
+
+document.getElementById("transferProductSearch").oninput = function () {
+transferProductQuery = this.value;
+currentTransferAdminPage = 1;
+renderTransferList();
+};
+
+async function loadTransferList() {
+document.getElementById("transferList").innerHTML = '<div class="loading">불러오는 중...</div>';
+try {
+var res = await apiGet("confirmedOrders", { pass: adminPass });
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+transferOrdersCache = (res.orders || []).filter(function (o) { return o.opened; });
+renderTransferList();
+} catch (err) {
+document.getElementById("transferList").innerHTML =
+'<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+document.getElementById("transferAdminPagination").innerHTML = "";
+}
+}
+
+function renderTransferList() {
+var el = document.getElementById("transferList");
+var orders = transferOrdersCache.filter(function (o) {
+if (!chosungOrSubstringMatch(o.nickname, transferNicknameQuery)) return false;
+if (!transferProductQuery) return true;
+return o.items.some(function (it) { return chosungOrSubstringMatch(it.name, transferProductQuery); });
+});
+if (!orders.length) {
+el.innerHTML = '<div class="empty">' +
+(transferNicknameQuery || transferProductQuery
+? '검색 결과가 없습니다.'
+: '개봉완료된 주문이 아직 없습니다. [개봉상품] 탭에서 먼저 개봉완료로 표시해주세요.') +
+'</div>';
+document.getElementById("transferAdminPagination").innerHTML = "";
+return;
+}
+var totalPages = Math.max(1, Math.ceil(orders.length / TRANSFER_ADMIN_PAGE_SIZE));
+if (currentTransferAdminPage > totalPages) currentTransferAdminPage = totalPages;
+if (currentTransferAdminPage < 1) currentTransferAdminPage = 1;
+var startIdx = (currentTransferAdminPage - 1) * TRANSFER_ADMIN_PAGE_SIZE;
+var pageItems = orders.slice(startIdx, startIdx + TRANSFER_ADMIN_PAGE_SIZE);
+
+el.innerHTML = "";
+pageItems.forEach(function (o) {
+var itemsText = o.items.map(function (it) {
+return it.purchaseType && it.purchaseType !== "개당"
+? it.name + " " + it.purchaseType + " " + it.purchaseUnitQty + "(" + it.qty + "개)"
+: it.name + " x" + it.qty;
+}).join(", ");
+var card = document.createElement("div");
+card.className = "order-card";
+
+var transferHtml = "";
+var registeredLine = o.transferRegisteredAt
+? '<div style="font-size:12px; color:#888; margin-top:6px;">양도 시작일: ' + escapeHtml(new Date(o.transferRegisteredAt).toLocaleDateString("ko-KR")) + '</div>'
+: '';
+
+if (o.transferStatus === "양도완료") {
+var doneBuyerText = o.transferBuyerNickname ? ("→ " + escapeHtml(o.transferBuyerNickname) + "님에게 양도완료") : "양도완료 (구매자 정보 없음)";
+transferHtml = registeredLine + '<div class="msg success" style="margin-top:8px;">' + doneBuyerText + ' (양도가 ' + formatKRW(o.transferPrice) + ' 적립금 지급됨)</div>' +
+'<div class="btn-row">' +
+'<button type="button" class="ghost revert-transfer-btn" style="flex:1;">↩️ 양도완료 되돌리기 (실수 취소)</button>' +
+'</div>';
+} else if (o.transferStatus === "재뽑기완료") {
+transferHtml = '<div class="msg info" style="margin-top:8px;">재뽑기완료 (신규 순번 발급됨)</div>';
+} else if (o.transferStatus === "구매중") {
+var buyerText = o.transferBuyerNickname ? ("구매자: " + escapeHtml(o.transferBuyerNickname)) : "구매자 입금 확인 대기 중";
+transferHtml = registeredLine + '<div class="msg info" style="margin-top:8px;">🛒 ' + buyerText + ' · 입금확인 대기 중입니다. "입금확인 대기" 탭에서 확정해주세요.</div>';
+} else if (o.transferStatus === "양도중") {
+transferHtml =
+registeredLine +
+'<div class="transfer-price-edit">' +
+'<span>양도가</span>' +
+'<input type="number" class="transfer-price-input" value="' + o.transferPrice + '" min="0">' +
+'<button type="button" class="small update-price-btn">가격수정</button>' +
+'</div>' +
+'<div class="my-transfer-manage">' +
+'<div class="my-transfer-photo-row">' +
+(o.transferPhotoUrl
+? '<img class="my-transfer-photo-preview" src="' + escapeHtml(o.transferPhotoUrl) + '">'
+: '<span class="my-transfer-photo-empty">사진 미등록</span>') +
+'<input type="file" class="admin-transfer-photo-input" accept="image/*" style="display:none;">' +
+'<button type="button" class="small admin-transfer-photo-btn">' + (o.transferPhotoUrl ? "사진 변경" : "📷 사진 첨부 (관리자 대신 등록)") + '</button>' +
+'</div>' +
+'</div>' +
+'<div class="transfer-price-edit">' +
+'<div class="autocomplete-wrap" style="flex:1;">' +
+'<input type="text" class="complete-credit-buyer-input" autocomplete="off" placeholder="구매자 닉네임 (카톡 등 직거래 시 입력 - 등록회원이면 배송비 실적도 이전됨)" style="width:100%; box-sizing:border-box;">' +
+'<div class="autocomplete-list complete-credit-buyer-suggestions" style="display:none;"></div>' +
+'</div>' +
+'</div>' +
+'<div class="btn-row">' +
+'<button type="button" class="primary complete-credit-btn">양도완료 (적립금지급+실적이전)</button>' +
+'</div>' +
+'<div class="btn-row">' +
+'<button type="button" class="ghost redraw-btn" style="flex:1;">🎲 재뽑기 (같은 상품 재고 1개 재출고)</button>' +
+'</div>';
+} else {
+transferHtml = o.items.map(function (it, idx) {
+return '<div class="transfer-price-edit" data-line-idx="' + idx + '" style="margin-top:8px;">' +
+'<span style="flex:1.4;">' + escapeHtml(it.name) + ' (남은 ' + it.qty + '개)</span>' +
+'<input type="number" class="line-qty-input" value="' + it.qty + '" min="1" max="' + it.qty + '" style="width:60px;">' +
+'<input type="number" class="line-price-input" placeholder="양도가" min="0">' +
+'<button type="button" class="small line-start-btn">양도시작</button>' +
+'</div>';
+}).join('');
+}
+
+card.innerHTML =
+'<div class="head"><span>순번 ' + escapeHtml(String(o.queueNo)) + '</span><span>개봉완료</span></div>' +
+'<div style="margin-top:6px;"><b>' + escapeHtml(o.nickname) + '</b></div>' +
+'<div class="items"><div>' + escapeHtml(itemsText) + '</div><div style="color:#888; font-size:12px;">합계 ' + formatKRW(o.totalAmount || 0) + '</div></div>' +
+transferHtml +
+'<div class="msg-area"></div>';
+
+var lineStartBtns = card.querySelectorAll(".line-start-btn");
+lineStartBtns.forEach(function (btn) {
+btn.onclick = async function () {
+var lineEl = btn.closest("[data-line-idx]");
+var idx = Number(lineEl.getAttribute("data-line-idx"));
+var productName = o.items[idx].name;
+var qtyInput = lineEl.querySelector(".line-qty-input");
+var priceInput = lineEl.querySelector(".line-price-input");
+var qty = Number(qtyInput.value);
+var price = Number(priceInput.value);
+if (!(qty > 0)) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">수량을 올바르게 입력해주세요.</div>';
+return;
+}
+if (!(price > 0)) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">양도가를 올바르게 입력해주세요.</div>';
+return;
+}
+btn.disabled = true;
+btn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: "startTransferLine", orderNo: o.orderNo, product: productName, qty: qty, price: price, pass: adminPass });
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+btn.disabled = false;
+btn.textContent = "양도시작";
+return;
+}
+loadTransferList();
+} catch (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+btn.disabled = false;
+btn.textContent = "양도시작";
+}
+};
+});
+
+var updatePriceBtn = card.querySelector(".update-price-btn");
+if (updatePriceBtn) {
+updatePriceBtn.onclick = async function () {
+var priceInput = card.querySelector(".transfer-price-input");
+var newPrice = Number(priceInput.value);
+updatePriceBtn.disabled = true;
+try {
+var res = await apiPost({ action: "updateTransferPrice", orderNo: o.orderNo, price: newPrice, pass: adminPass });
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+} else {
+card.querySelector(".msg-area").innerHTML = '<div class="msg success">양도가가 ' + formatKRW(res.transferPrice) + '(으)로 수정되었습니다.</div>';
+}
+} catch (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+updatePriceBtn.disabled = false;
+}
+};
+}
+
+var completeCreditBtn = card.querySelector(".complete-credit-btn");
+if (completeCreditBtn) {
+completeCreditBtn.onclick = async function () {
+var buyerNicknameInput = card.querySelector(".complete-credit-buyer-input");
+var buyerNicknameVal = buyerNicknameInput ? buyerNicknameInput.value.trim() : "";
+completeCreditBtn.disabled = true;
+completeCreditBtn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: "completeTransferCredit", orderNo: o.orderNo, buyerNickname: buyerNicknameVal, pass: adminPass });
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+completeCreditBtn.disabled = false;
+completeCreditBtn.textContent = "양도완료 (적립금지급+실적이전)";
+return;
+}
+if (res.buyerWarning) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg info">⚠ ' + escapeHtml(res.buyerWarning) + '</div>';
+setTimeout(loadTransferList, 2500);
+} else {
+loadTransferList();
+}
+} catch (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+completeCreditBtn.disabled = false;
+completeCreditBtn.textContent = "양도완료 (적립금지급+실적이전)";
+}
+};
+}
+
+wireTransferBuyerAutocomplete(card);
+
+var redrawBtn = card.querySelector(".redraw-btn");
+if (redrawBtn) {
+redrawBtn.onclick = async function () {
+redrawBtn.disabled = true;
+redrawBtn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: "completeTransferRedraw", orderNo: o.orderNo, pass: adminPass });
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+redrawBtn.disabled = false;
+redrawBtn.textContent = "🎲 재뽑기 (같은 상품 재고 1개 재출고)";
+return;
+}
+card.querySelector(".msg-area").innerHTML =
+'<div class="msg success">✅ 재뽑기 완료! 같은 상품 재고 1개가 재출고되고, 새 순번 ' + res.newQueueNo + '번이 발급되었습니다.</div>';
+setTimeout(loadTransferList, 800);
+} catch (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+redrawBtn.disabled = false;
+redrawBtn.textContent = "🎲 재뽑기 (같은 상품 재고 1개 재출고)";
+}
+};
+}
+
+var revertTransferBtn = card.querySelector(".revert-transfer-btn");
+if (revertTransferBtn) {
+revertTransferBtn.onclick = async function () {
+revertTransferBtn.disabled = true;
+revertTransferBtn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: "revertTransferComplete", orderNo: o.orderNo, pass: adminPass });
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+revertTransferBtn.disabled = false;
+revertTransferBtn.textContent = "↩️ 양도완료 되돌리기 (실수 취소)";
+return;
+}
+card.querySelector(".msg-area").innerHTML =
+'<div class="msg success">✅ 양도중 상태로 되돌렸습니다.' +
+(res.revertedAmount ? ' (지급됐던 적립금 ' + formatKRW(res.revertedAmount) + ' 회수됨)' : '') + '</div>';
+setTimeout(loadTransferList, 800);
+} catch (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+revertTransferBtn.disabled = false;
+revertTransferBtn.textContent = "↩️ 양도완료 되돌리기 (실수 취소)";
+}
+};
+}
+
+var adminPhotoInput = card.querySelector(".admin-transfer-photo-input");
+var adminPhotoBtn = card.querySelector(".admin-transfer-photo-btn");
+if (adminPhotoInput && adminPhotoBtn) {
+adminPhotoBtn.onclick = function () { adminPhotoInput.click(); };
+adminPhotoInput.onchange = async function (e) {
+var file = e.target.files[0];
+if (!file) return;
+var msgArea = card.querySelector(".msg-area");
+adminPhotoBtn.disabled = true;
+adminPhotoBtn.textContent = "업로드 중...";
+try {
+var compressed = await compressImageFile(file, 1000, 0.75);
+var res = await apiPost({
+action: "adminUploadTransferPhoto",
+orderNo: o.orderNo,
+photoBase64: compressed.base64,
+photoMime: compressed.mime,
+pass: adminPass
+});
+if (!res.ok) {
+msgArea.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "사진 업로드에 실패했습니다.") + '</div>';
+adminPhotoBtn.disabled = false;
+adminPhotoBtn.textContent = o.transferPhotoUrl ? "사진 변경" : "📷 사진 첨부 (관리자 대신 등록)";
+return;
+}
+o.transferPhotoUrl = res.photoUrl;
+msgArea.innerHTML = '<div class="msg success">✅ 사진이 등록되었습니다.</div>';
+var photoRow = card.querySelector(".my-transfer-photo-row");
+photoRow.innerHTML =
+'<img class="my-transfer-photo-preview" src="' + escapeHtml(o.transferPhotoUrl) + '">' +
+'<input type="file" class="admin-transfer-photo-input" accept="image/*" style="display:none;">' +
+'<button type="button" class="small admin-transfer-photo-btn">사진 변경</button>';
+var newInput = photoRow.querySelector(".admin-transfer-photo-input");
+var newBtn = photoRow.querySelector(".admin-transfer-photo-btn");
+newBtn.onclick = function () { newInput.click(); };
+newInput.onchange = adminPhotoInput.onchange;
+} catch (err) {
+msgArea.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+adminPhotoBtn.disabled = false;
+adminPhotoBtn.textContent = o.transferPhotoUrl ? "사진 변경" : "📷 사진 첨부 (관리자 대신 등록)";
+}
+};
+}
+
+el.appendChild(card);
+});
+
+renderTransferAdminPagination(totalPages);
+}
+
+/** 양도완료 처리시 "구매자 닉네임" 입력칸에 초성/부분일치 자동완성을 연결한다.
+    renderTransferList가 카드를 매번 새로 그리기 때문에 카드마다 새로 연결해야 한다(proxy-item 상품검색과 동일한 방식). */
+function wireTransferBuyerAutocomplete(card) {
+var input = card.querySelector(".complete-credit-buyer-input");
+var suggBox = card.querySelector(".complete-credit-buyer-suggestions");
+if (!input || !suggBox) return;
+
+function renderSuggestions() {
+var q = input.value.trim();
+var members = allMembersCache || [];
+if (!q) { closeAutocomplete(suggBox); suggBox.innerHTML = ""; return; }
+var matches = members.filter(function (m) { return chosungOrSubstringMatch(m.nickname, q); });
+if (!matches.length) {
+suggBox.innerHTML = '<div class="autocomplete-empty">일치하는 회원이 없습니다 (카톡 등 미등록 상대면 닉네임을 그대로 입력해도 적립금은 지급됩니다).</div>';
+} else {
+suggBox.innerHTML = matches.slice(0, 20).map(function (m) {
+return '<div class="autocomplete-item" data-nickname="' + escapeHtml(m.nickname) + '">' +
+escapeHtml(m.nickname) +
+(m.phone ? '<div class="ac-sub">' + escapeHtml(m.phone) + '</div>' : '') +
+'</div>';
+}).join("");
+}
+openAutocomplete(input, suggBox);
+Array.prototype.forEach.call(suggBox.querySelectorAll(".autocomplete-item"), function (item) {
+item.onclick = function () {
+input.value = item.getAttribute("data-nickname");
+closeAutocomplete(suggBox);
+};
+});
+}
+
+input.addEventListener("focus", function () { loadAllMembersForAutocomplete().then(renderSuggestions); });
+input.addEventListener("input", renderSuggestions);
+}
+
+function renderTransferAdminPagination(totalPages) {
+var el = document.getElementById("transferAdminPagination");
+if (totalPages <= 1) { el.innerHTML = ""; return; }
+el.innerHTML = '<div style="display:flex; align-items:center; justify-content:center; gap:12px; margin-top:12px;">' +
+'<button type="button" class="ghost transfer-admin-page-prev-btn" style="padding:6px 14px;"' + (currentTransferAdminPage <= 1 ? ' disabled' : '') + '>이전</button>' +
+'<span style="font-size:13px; color:#666;">' + currentTransferAdminPage + ' / ' + totalPages + '</span>' +
+'<button type="button" class="ghost transfer-admin-page-next-btn" style="padding:6px 14px;"' + (currentTransferAdminPage >= totalPages ? ' disabled' : '') + '>다음</button>' +
+'</div>';
+var prevBtn = el.querySelector(".transfer-admin-page-prev-btn");
+var nextBtn = el.querySelector(".transfer-admin-page-next-btn");
+if (prevBtn) prevBtn.addEventListener("click", function () {
+if (currentTransferAdminPage > 1) { currentTransferAdminPage--; renderTransferList(); }
+});
+if (nextBtn) nextBtn.addEventListener("click", function () {
+currentTransferAdminPage++; renderTransferList();
+});
+}
+
+// 방송 중 새 입금확인 건이 실시간으로 반영되도록, "입금확인 대기" 탭이 열려있는 동안 1분마다 자동 새로고침
+// (우측 상단 "↻ 새로고침" 버튼으로 언제든 즉시 갱신할 수 있습니다.)
+// ("순서 진행" 탭은 관리자가 수정 작업 중 화면이 계속 바뀌지 않도록 자동 새로고침을 하지 않고, 수동 새로고침 버튼으로만 갱신합니다.)
+setInterval(function () {
+if (document.getElementById("ordersCard").style.display === "block") loadOrders();
+}, 60000);
+
+// ==================== 순서표 / 양도리스트 초기화 (2클릭 확인) ====================
+function setupResetButton(btnId, action, defaultLabel, confirmLabel, targetListId) {
+var btn = document.getElementById(btnId);
+var confirming = false;
+var revertTimer = null;
+btn.textContent = defaultLabel;
+btn.onclick = async function () {
+if (!confirming) {
+confirming = true;
+btn.classList.add("confirming");
+btn.textContent = confirmLabel;
+revertTimer = setTimeout(function () {
+confirming = false;
+btn.classList.remove("confirming");
+btn.textContent = defaultLabel;
+}, 4000);
+return;
+}
+clearTimeout(revertTimer);
+confirming = false;
+btn.classList.remove("confirming");
+btn.disabled = true;
+btn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: action, pass: adminPass });
+if (!res.ok) {
+document.getElementById(targetListId).insertAdjacentHTML(
+"beforebegin", '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>');
+} else {
+document.getElementById(targetListId).insertAdjacentHTML(
+"beforebegin", '<div class="msg success">✅ 초기화되었습니다.</div>');
+}
+} catch (err) {
+document.getElementById(targetListId).insertAdjacentHTML(
+"beforebegin", '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>');
+} finally {
+btn.disabled = false;
+btn.textContent = defaultLabel;
+}
+};
+}
+setupResetButton("resetQueueBtn", "resetQueueBoard", "순서표 초기화", "정말 초기화? (다시 클릭)", "progressList");
+setupResetButton("resetTransferBtn", "resetTransferBoard", "양도리스트 초기화", "정말 초기화? (다시 클릭)", "transferList");
+
+// ==================== 선입금 적립 대기 ====================
+document.getElementById("refreshPrepayBtn").onclick = loadPrepay;
+
+async function loadPrepay() {
+document.getElementById("prepayList").innerHTML = '<div class="loading">불러오는 중...</div>';
+try {
+var res = await apiGet("prepayRequests", { pass: adminPass });
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+renderPrepay(res.requests || []);
+} catch (err) {
+document.getElementById("prepayList").innerHTML =
+'<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+
+function renderPrepay(requests) {
+var el = document.getElementById("prepayList");
+if (!requests.length) {
+el.innerHTML = '<div class="empty">대기 중인 선입금 신청이 없습니다.</div>';
+return;
+}
+el.innerHTML = "";
+requests.forEach(function (r) {
+var dt = r.datetime ? new Date(r.datetime).toLocaleString("ko-KR") : "";
+var card = document.createElement("div");
+card.className = "order-card";
+card.innerHTML =
+'<div class="head"><span>' + dt + '</span></div>' +
+'<div style="margin-top:6px;"><b>' + escapeHtml(r.nickname) + '</b> · 입금자명: ' + escapeHtml(r.depositor) + ' · ' + escapeHtml(r.phone) + '</div>' +
+'<div class="total">신청금액 ' + formatKRW(r.amount) + '</div>' +
+'<div style="display:flex; gap:6px;">' +
+'<button class="primary approve-btn" style="flex:1;">적립금적립</button>' +
+'<button class="ghost cancel-prepay-btn" style="color:#C62828; border-color:#FFCDD2;">취소</button>' +
+'</div>' +
+'<div class="msg-area"></div>';
+
+var approveBtn = card.querySelector(".approve-btn");
+var cancelBtn = card.querySelector(".cancel-prepay-btn");
+approveBtn.onclick = async function () {
+approveBtn.disabled = true;
+approveBtn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: "approvePrepay", rowIndex: r.rowIndex, pass: adminPass });
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+approveBtn.disabled = false;
+approveBtn.textContent = "적립금적립";
+return;
+}
+card.querySelector(".msg-area").innerHTML = '<div class="msg success">✅ ' + formatKRW(res.amount) + ' 적립 완료</div>';
+approveBtn.style.display = "none";
+cancelBtn.style.display = "none";
+} catch (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+approveBtn.disabled = false;
+approveBtn.textContent = "적립금적립";
+}
+};
+
+cancelBtn.onclick = function () {
+showAdminConfirmModal(
+"선입금 신청 취소",
+"'" + r.nickname + "'님의 선입금 신청(" + formatKRW(r.amount) + ")을 취소할까요?\n\n적립금은 지급되지 않으며, 실제 입금이 없었거나 잘못 신청된 경우에 사용해주세요.",
+function () {
+cancelBtn.disabled = true;
+approveBtn.disabled = true;
+cancelBtn.textContent = "처리 중...";
+apiPost({ action: "cancelPrepay", rowIndex: r.rowIndex, pass: adminPass }).then(function (res) {
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+cancelBtn.disabled = false;
+approveBtn.disabled = false;
+cancelBtn.textContent = "취소";
+return;
+}
+card.querySelector(".msg-area").innerHTML = '<div class="msg success">✅ 취소 처리되었습니다.</div>';
+approveBtn.style.display = "none";
+cancelBtn.style.display = "none";
+}).catch(function (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+cancelBtn.disabled = false;
+approveBtn.disabled = false;
+cancelBtn.textContent = "취소";
+});
+}
+);
+};
+
+el.appendChild(card);
+});
+}
+
+// ==================== 상품 등록 ====================
+var compressedPhotos = []; // [{ base64, mime }, ...] - 아직 서버에 안 올라간, 새로 고른 사진들
+var adminProducts = []; // productsAdmin 캐시
+var editingOriginalName = ""; // 기존 상품 수정 중이면 원래 이름 보관 (이름 변경 시 어떤 행을 갱신할지 판단)
+
+async function loadAdminProducts() {
+try {
+var res = await apiGet("productsAdmin", { pass: adminPass });
+if (!res.ok) throw new Error(res.error || "상품 목록을 불러오지 못했습니다.");
+adminProducts = res.products || [];
+renderProductSelect();
+} catch (err) {
+document.getElementById("registerMsg").innerHTML =
+'<div class="msg error">상품 목록을 불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+
+function renderProductSelect() {
+var sel = document.getElementById("regProductSelect");
+var current = sel.value;
+sel.innerHTML = '<option value="">➕ 새 상품 등록</option>';
+adminProducts.forEach(function (p) {
+var opt = document.createElement("option");
+opt.value = p.name;
+opt.textContent = p.name + (p.incomingSoon ? " (입고예정)" : "") + (p.isEvent ? " 🎉" : "") + (p.isNew ? " 🆕" : "");
+sel.appendChild(opt);
+});
+var stillExists = adminProducts.some(function (p) { return p.name === current; });
+sel.value = stillExists ? current : "";
+}
+
+// ==================== 상품명 검색 자동완성 (regProductSearch) ====================
+(function wireProductSearchAutocomplete() {
+var searchInput = document.getElementById("regProductSearch");
+var suggBox = document.getElementById("regProductSuggestions");
+var sel = document.getElementById("regProductSelect");
+
+function selectProduct(name) {
+sel.value = name;
+var evt = document.createEvent ? document.createEvent("HTMLEvents") : null;
+if (evt && evt.initEvent) { evt.initEvent("change", true, true); sel.dispatchEvent(evt); }
+else if (typeof Event === "function") { sel.dispatchEvent(new Event("change")); }
+searchInput.value = name;
+closeAutocomplete(suggBox);
+}
+
+function renderSuggestions() {
+var q = searchInput.value.trim();
+var matches = adminProducts.filter(function (p) { return chosungOrSubstringMatch(p.name, q); });
+if (!q) {
+suggBox.innerHTML = '<div class="autocomplete-item" data-name="">➕ 새 상품 등록</div>';
+} else if (!matches.length) {
+suggBox.innerHTML = '<div class="autocomplete-empty">일치하는 상품이 없습니다. (새 상품으로 등록하려면 그대로 입력 후 저장)</div>';
+} else {
+suggBox.innerHTML = matches.slice(0, 20).map(function (p) {
+var tag = (p.incomingSoon ? " (입고예정)" : "") + (p.isEvent ? " 🎉" : "") + (p.isNew ? " 🆕" : "");
+return '<div class="autocomplete-item" data-name="' + escapeHtml(p.name) + '">' + escapeHtml(p.name) + escapeHtml(tag) + '</div>';
+}).join("");
+}
+openAutocomplete(searchInput, suggBox);
+Array.prototype.forEach.call(suggBox.querySelectorAll(".autocomplete-item"), function (item) {
+item.onclick = function () { selectProduct(item.getAttribute("data-name")); };
+});
+}
+
+searchInput.addEventListener("focus", renderSuggestions);
+searchInput.addEventListener("input", renderSuggestions);
+})();
+
+function resetRegisterForm() {
+editingOriginalName = "";
+document.getElementById("regProductSelect").value = "";
+document.getElementById("regProductSearch").value = "";
+document.getElementById("regName").value = "";
+document.getElementById("regPrice").value = "";
+document.getElementById("regQty").value = "";
+document.getElementById("regQtyWrap").style.display = "block";
+document.getElementById("regCnyPrice").value = "";
+document.getElementById("regRate").value = "";
+document.getElementById("regFullBoxUnits").value = "";
+document.getElementById("regLooseBoxUnits").value = "";
+updateRegCnyWrapVisibility();
+document.getElementById("regCurrentStockNote").style.display = "none";
+document.getElementById("regCurrentPhotoWrap").style.display = "none";
+document.getElementById("regPhoto").value = "";
+compressedPhotos = [];
+renderRegPreviewStrip();
+document.getElementById("regIncomingSoon").checked = false;
+document.getElementById("regIsEvent").checked = false;
+document.getElementById("regIsNew").checked = false;
+document.getElementById("regIsNotSample").checked = false;
+updateIncomingSoonUI();
+document.getElementById("registerBtn").textContent = "상품 등록하기";
+}
+
+/** 초기 재고수량을 입력했을 때만 위안단가/환율 입력란을 보여준다 (수량 0이면 원가 입력이 필요 없음). */
+function updateRegCnyWrapVisibility() {
+var qty = Number(document.getElementById("regQty").value) || 0;
+document.getElementById("regCnyWrap").style.display = qty > 0 ? "block" : "none";
+}
+document.getElementById("regQty").addEventListener("input", updateRegCnyWrapVisibility);
+
+/** 입고예정 체크 상태에 따라 판매가 필수 표시(*) 및 안내 문구를 갱신한다. */
+function updateIncomingSoonUI() {
+var checked = document.getElementById("regIncomingSoon").checked;
+document.getElementById("regPriceLabel").textContent = checked ? "판매가(원) (입고예정은 선택)" : "판매가(원) *";
+document.getElementById("regIncomingSoonNote").style.display = checked ? "block" : "none";
+}
+document.getElementById("regIncomingSoon").onchange = updateIncomingSoonUI;
+
+document.getElementById("regProductSelect").onchange = function () {
+var name = this.value;
+document.getElementById("registerMsg").innerHTML = "";
+document.getElementById("regPhoto").value = "";
+compressedPhotos = [];
+renderRegPreviewStrip();
+
+if (!name) {
+editingOriginalName = "";
+document.getElementById("regName").value = "";
+document.getElementById("regPrice").value = "";
+document.getElementById("regQty").value = "";
+document.getElementById("regQtyWrap").style.display = "block";
+document.getElementById("regCnyPrice").value = "";
+document.getElementById("regRate").value = "";
+updateRegCnyWrapVisibility();
+document.getElementById("regFullBoxUnits").value = "";
+document.getElementById("regLooseBoxUnits").value = "";
+document.getElementById("regCurrentStockNote").style.display = "none";
+document.getElementById("regCurrentPhotoWrap").style.display = "none";
+document.getElementById("regIncomingSoon").checked = false;
+document.getElementById("regIsEvent").checked = false;
+document.getElementById("regIsNew").checked = false;
+document.getElementById("regIsNotSample").checked = false;
+updateIncomingSoonUI();
+document.getElementById("registerBtn").textContent = "상품 등록하기";
+return;
+}
+
+var p = adminProducts.filter(function (pp) { return pp.name === name; })[0];
+if (!p) return;
+editingOriginalName = p.name;
+document.getElementById("regName").value = p.name;
+document.getElementById("regPrice").value = p.price || "";
+document.getElementById("regIncomingSoon").checked = !!p.incomingSoon;
+document.getElementById("regIsEvent").checked = !!p.isEvent;
+document.getElementById("regIsNew").checked = !!p.isNew;
+document.getElementById("regIsNotSample").checked = !!p.isNotSample;
+updateIncomingSoonUI();
+document.getElementById("regFullBoxUnits").value = p.fullBoxUnits || "";
+document.getElementById("regLooseBoxUnits").value = p.looseBoxUnits || "";
+document.getElementById("regQtyWrap").style.display = "none";
+document.getElementById("regCurrentStockNote").style.display = "block";
+document.getElementById("regCurrentStockNote").textContent =
+"현재 재고: " + p.stockQty + "개 (재고 수량 변경은 [입출고관리] 탭의 입고 등록/오프라인 판매 등록에서 해주세요)" +
+(p.isSample ? " ⚠ 재고 1개라 주문사이트에 샘플로 표시 중입니다. 실제 판매용이면 아래 체크박스를 켜주세요." : "");
+var photoWrap = document.getElementById("regCurrentPhotoWrap");
+var existingPhotoUrls = (p.photoUrl || "").split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+if (existingPhotoUrls.length) {
+document.getElementById("regCurrentPhotoStrip").innerHTML = existingPhotoUrls.map(function (url) {
+return '<div class="reg-photo-thumb-wrap"><img src="' + escapeHtml(url) + '"></div>';
+}).join("");
+photoWrap.style.display = "block";
+} else {
+photoWrap.style.display = "none";
+}
+document.getElementById("registerBtn").textContent = "수정 내용 등록하기";
+};
+
+document.getElementById("regPhoto").onchange = async function (e) {
+var files = Array.prototype.slice.call(e.target.files || []);
+if (!files.length) return;
+try {
+for (var i = 0; i < files.length; i++) {
+var compressed = await compressImageFile(files[i], 1000, 0.75);
+compressedPhotos.push(compressed);
+}
+renderRegPreviewStrip();
+} catch (err) {
+document.getElementById("registerMsg").innerHTML =
+'<div class="msg error">사진을 처리하지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+// 같은 파일을 다시 골라도 change 이벤트가 또 발생하도록, 그리고 매번 "새로 추가"로 동작하도록 초기화
+e.target.value = "";
+}
+};
+
+/** 새로 고른(아직 서버에 안 올라간) 사진들을 스크롤 가능한 썸네일 줄로 보여주고, 각각 삭제 버튼을 연결한다. */
+var REG_PHOTO_UPLOAD_LIMIT = 20; // 한 번에 등록 요청에 담을 수 있는 최대 장수 (타임아웃 방지용 안전장치, 개수 자체를 막는 정책은 아님)
+
+function renderRegPreviewStrip() {
+var strip = document.getElementById("regPreviewStrip");
+var warnEl = document.getElementById("regPhotoLimitWarning");
+if (!compressedPhotos.length) {
+strip.style.display = "none";
+strip.innerHTML = "";
+warnEl.style.display = "none";
+return;
+}
+if (compressedPhotos.length > REG_PHOTO_UPLOAD_LIMIT) {
+warnEl.style.display = "block";
+warnEl.textContent = "⚠ 한 번에 최대 " + REG_PHOTO_UPLOAD_LIMIT + "장까지만 등록됩니다. 지금 " + compressedPhotos.length + "장 담겨있어 뒤쪽 " +
+(compressedPhotos.length - REG_PHOTO_UPLOAD_LIMIT) + "장은 이번 등록에서 제외됩니다 (아래에서 사진을 지우거나, 두 번에 나눠 등록해주세요).";
+} else {
+warnEl.style.display = "none";
+}
+strip.style.display = "flex";
+strip.innerHTML = compressedPhotos.map(function (p, idx) {
+return '<div class="reg-photo-thumb-wrap" data-idx="' + idx + '">' +
+'<img src="data:' + p.mime + ';base64,' + p.base64 + '">' +
+'<button type="button" class="reg-photo-remove-btn" data-idx="' + idx + '" title="삭제">×</button>' +
+'</div>';
+}).join("");
+Array.prototype.forEach.call(strip.querySelectorAll(".reg-photo-remove-btn"), function (btn) {
+btn.onclick = function () {
+var idx = Number(btn.getAttribute("data-idx"));
+compressedPhotos.splice(idx, 1);
+renderRegPreviewStrip();
+};
+});
+}
+
+/** 이미지 파일을 캔버스로 리사이즈/압축해서 base64(JPEG)로 변환한다. (모바일 업로드 용량 절감) */
+function compressImageFile(file, maxDimension, quality) {
+return new Promise(function (resolve, reject) {
+var reader = new FileReader();
+reader.onerror = function () { reject(new Error("파일을 읽지 못했습니다.")); };
+reader.onload = function () {
+var img = new Image();
+img.onerror = function () { reject(new Error("이미지를 불러오지 못했습니다.")); };
+img.onload = function () {
+var w = img.width, h = img.height;
+if (w > maxDimension || h > maxDimension) {
+if (w > h) { h = Math.round(h * (maxDimension / w)); w = maxDimension; }
+else { w = Math.round(w * (maxDimension / h)); h = maxDimension; }
+}
+var canvas = document.createElement("canvas");
+canvas.width = w; canvas.height = h;
+canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+var dataUrl = canvas.toDataURL("image/jpeg", quality);
+resolve({ base64: dataUrl.split(",")[1], mime: "image/jpeg" });
+};
+img.src = reader.result;
+};
+reader.readAsDataURL(file);
+});
+}
+
+// ==================== 출고관리 (누적 무료배송 기준액 + 출고요청) ====================
+document.getElementById("baselineSetBtn").onclick = async function () {
+var nickname = document.getElementById("baselineNickname").value.trim();
+var phone = document.getElementById("baselinePhone").value.trim();
+var amount = Number(document.getElementById("baselineAmount").value);
+var msgEl = document.getElementById("baselineMsg");
+if (!nickname) { msgEl.innerHTML = '<div class="msg error">닉네임을 입력해주세요.</div>'; return; }
+if (isNaN(amount) || amount < 0) { msgEl.innerHTML = '<div class="msg error">금액을 올바르게 입력해주세요.</div>'; return; }
+
+var btn = document.getElementById("baselineSetBtn");
+btn.disabled = true;
+btn.textContent = "설정 중...";
+msgEl.innerHTML = "";
+try {
+var res = await apiPost({ action: "setCumulativeBaseline", pass: adminPass, nickname: nickname, phone: phone, amount: amount });
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "설정에 실패했습니다.") + '</div>';
+} else {
+msgEl.innerHTML = '<div class="msg success">✅ "' + escapeHtml(res.nickname) + '"님의 누적구매기준액이 ' + formatKRW(res.baseline) + '(으)로 설정되었습니다.</div>';
+document.getElementById("baselineNickname").value = "";
+document.getElementById("baselinePhone").value = "";
+document.getElementById("baselineAmount").value = "";
+}
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+btn.disabled = false;
+btn.textContent = "기준액 설정";
+}
+};
+
+document.getElementById("refreshShipmentBtn").onclick = loadShipmentAdmin;
+
+var shipmentCache = [];
+async function loadShipmentAdmin() {
+document.getElementById("shipmentList").innerHTML = '<div class="loading">불러오는 중...</div>';
+try {
+var res = await apiPost({ action: "shipmentRequestsAdmin", pass: adminPass });
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+shipmentCache = res.requests || [];
+renderShipmentAdmin();
+} catch (err) {
+document.getElementById("shipmentList").innerHTML =
+'<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+document.getElementById("shipmentSearch").addEventListener("input", renderShipmentAdmin);
+document.getElementById("shipmentStatusFilter").addEventListener("change", renderShipmentAdmin);
+
+function renderShipmentAdmin() {
+var el = document.getElementById("shipmentList");
+var q = document.getElementById("shipmentSearch").value.trim().toLowerCase();
+var statusFilter = document.getElementById("shipmentStatusFilter").value;
+var requests = shipmentCache.filter(function (r) {
+if (statusFilter !== "all" && r.status !== statusFilter) return false;
+if (q && (r.nickname || "").toLowerCase().indexOf(q) === -1) return false;
+return true;
+});
+document.getElementById("shipmentSummary").textContent =
+"전체 " + shipmentCache.length + "건 중 " + requests.length + "건 표시";
+if (!requests.length) {
+el.innerHTML = '<div class="empty">출고요청 내역이 없습니다.</div>';
+return;
+}
+el.innerHTML = "";
+requests.forEach(function (r) {
+var dt = r.datetime ? new Date(r.datetime).toLocaleString("ko-KR") : "";
+var isPending = r.status === "접수";
+var card = document.createElement("div");
+card.className = "order-card";
+card.innerHTML =
+'<div class="head"><span>' + escapeHtml(dt) + '</span>' +
+(isPending
+? '<span class="opened-tag">접수</span>'
+: '<span class="transfer-tag" style="background:#2E7D32;">발송완료</span>') +
+'</div>' +
+'<div style="margin-top:6px;"><b>' + escapeHtml(r.nickname) + '</b> · ' + escapeHtml(r.phone) + '</div>' +
+'<div class="items"><div>' + escapeHtml(r.address) + '</div>' +
+'<div style="color:#888; font-size:12px;">' + escapeHtml(r.shipType) + (r.remoteArea ? ' · 도서산간' : '') +
+' · 배송비 ' + formatKRW(r.shippingFee) + ' · 요청시 누적액 ' + formatKRW(r.cumAmountAtRequest) + '</div>' +
+(r.customerNote ? '<div style="color:#C2185B; font-size:12px; margin-top:2px;">📝 고객 메모: ' + escapeHtml(r.customerNote) + '</div>' : '') +
+'</div>' +
+(isPending
+? '<div style="margin:6px 0; display:flex; align-items:center; gap:8px;">' +
+(r.feeReminder
+? '<span style="font-size:12px; color:#C62828; background:#FFEBEE; padding:3px 8px; border-radius:10px;">🔔 배송비입금요청 중</span>'
+: '') +
+'<button type="button" class="small fee-reminder-btn">' + (r.feeReminder ? '배송비입금요청 끄기' : '배송비입금요청 켜기') + '</button>' +
+'</div>'
+: '') +
+(isPending
+? '<div class="transfer-price-edit">' +
+'<span>송장번호</span>' +
+'<input type="text" class="tracking-input" placeholder="송장번호 입력">' +
+'<button type="button" class="small ship-out-btn">발송완료 처리</button>' +
+'</div>'
+: '<div class="total">📦 송장번호: ' + escapeHtml(r.trackingNo || "") + '</div>') +
+'<div class="msg-area"></div>';
+
+var feeReminderBtn = card.querySelector(".fee-reminder-btn");
+if (feeReminderBtn) {
+feeReminderBtn.onclick = async function () {
+feeReminderBtn.disabled = true;
+try {
+var res = await apiPost({ action: "setFeeReminder", pass: adminPass, rowIndex: r.rowIndex, on: !r.feeReminder });
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+feeReminderBtn.disabled = false;
+return;
+}
+loadShipmentAdmin();
+} catch (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+feeReminderBtn.disabled = false;
+}
+};
+}
+
+var shipOutBtn = card.querySelector(".ship-out-btn");
+if (shipOutBtn) {
+shipOutBtn.onclick = async function () {
+var trackingNo = card.querySelector(".tracking-input").value.trim();
+var msgArea = card.querySelector(".msg-area");
+if (!trackingNo) { msgArea.innerHTML = '<div class="msg error">송장번호를 입력해주세요.</div>'; return; }
+shipOutBtn.disabled = true;
+shipOutBtn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: "shipOutRequest", pass: adminPass, rowIndex: r.rowIndex, trackingNo: trackingNo });
+if (!res.ok) {
+msgArea.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+shipOutBtn.disabled = false;
+shipOutBtn.textContent = "발송완료 처리";
+return;
+}
+loadShipmentAdmin();
+} catch (err) {
+msgArea.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+shipOutBtn.disabled = false;
+shipOutBtn.textContent = "발송완료 처리";
+}
+};
+}
+
+el.appendChild(card);
+});
+}
+
+
+// ==================== 입출고관리 (D1 전환용 신규: 구글시트 입고입력/판매입력 대체) ====================
+var inventoryProducts = []; // products 캐시 (자동완성용)
+var inventoryProductsLoaded = false;
+
+async function loadInventoryProducts() {
+if (inventoryProductsLoaded) return;
+try {
+var res = await apiGet("productsAdmin", { pass: adminPass });
+if (res.ok) {
+inventoryProducts = res.products || [];
+inventoryProductsLoaded = true;
+}
+} catch (err) { /* 자동완성 실패는 조용히 무시 (직접 입력은 계속 가능) */ }
+}
+
+/** 제품명 입력칸에 초성/부분일치 자동완성을 연결한다. */
+function wireInventoryProductAutocomplete(inputId, suggBoxId) {
+var input = document.getElementById(inputId);
+var suggBox = document.getElementById(suggBoxId);
+if (!input || !suggBox) return;
+
+function renderSuggestions() {
+var q = input.value.trim();
+if (!q) { closeAutocomplete(suggBox); return; }
+var matches = inventoryProducts.filter(function (p) { return chosungOrSubstringMatch(p.name, q); });
+if (!matches.length) {
+suggBox.innerHTML = '<div class="autocomplete-empty">일치하는 상품이 없습니다. (신규 제품이면 그대로 입력 후 등록하면 자동으로 새 상품이 만들어집니다)</div>';
+} else {
+suggBox.innerHTML = matches.slice(0, 20).map(function (p) {
+return '<div class="autocomplete-item" data-name="' + escapeHtml(p.name) + '">' + escapeHtml(p.name) +
+'<div class="ac-sub">재고 ' + p.stockQty + '개</div></div>';
+}).join("");
+}
+openAutocomplete(input, suggBox);
+Array.prototype.forEach.call(suggBox.querySelectorAll(".autocomplete-item"), function (item) {
+item.onclick = function () {
+input.value = item.getAttribute("data-name");
+closeAutocomplete(suggBox);
+};
+});
+}
+
+input.addEventListener("focus", renderSuggestions);
+input.addEventListener("input", renderSuggestions);
+}
+wireInventoryProductAutocomplete("stockInName", "stockInNameSuggestions");
+wireInventoryProductAutocomplete("saleInputName", "saleInputNameSuggestions");
+
+document.getElementById("stockInSubmitBtn").onclick = async function () {
+var btn = this;
+var msgEl = document.getElementById("stockInMsg");
+var name = document.getElementById("stockInName").value.trim();
+var qty = Number(document.getElementById("stockInQty").value);
+var cnyPrice = Number(document.getElementById("stockInCnyPrice").value);
+var rate = Number(document.getElementById("stockInRate").value);
+var dateVal = document.getElementById("stockInDate").value;
+
+if (!name) { msgEl.innerHTML = '<div class="msg error">제품명을 입력해주세요.</div>'; return; }
+if (!qty || qty <= 0) { msgEl.innerHTML = '<div class="msg error">입고수량을 올바르게 입력해주세요.</div>'; return; }
+if (!cnyPrice || cnyPrice <= 0 || !rate || rate <= 0) { msgEl.innerHTML = '<div class="msg error">위안단가/적용환율을 올바르게 입력해주세요.</div>'; return; }
+
+btn.disabled = true;
+btn.textContent = "등록 중...";
+msgEl.innerHTML = "";
+try {
+var payload = { action: "stockIn", pass: adminPass, name: name, qty: qty, cnyPrice: cnyPrice, rate: rate };
+if (dateVal) payload.date = dateVal;
+var res = await apiPost(payload);
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "입고 등록에 실패했습니다.") + '</div>';
+return;
+}
+msgEl.innerHTML = '<div class="msg success">✅ 입고 등록 완료' + (res.isNewProduct ? " (신규 상품 등록됨)" : "") +
+'. 현재 재고 ' + res.newCurrent + '개, 평균원가 ' + formatKRW(res.newAvgCost) + '</div>';
+document.getElementById("stockInName").value = "";
+document.getElementById("stockInQty").value = "";
+document.getElementById("stockInCnyPrice").value = "";
+document.getElementById("stockInRate").value = "";
+document.getElementById("stockInDate").value = "";
+inventoryProductsLoaded = false;
+loadInventoryProducts();
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+btn.disabled = false;
+btn.textContent = "입고 등록";
+}
+};
+
+document.getElementById("saleInputSubmitBtn").onclick = async function () {
+var btn = this;
+var msgEl = document.getElementById("saleInputMsg");
+var name = document.getElementById("saleInputName").value.trim();
+var qty = Number(document.getElementById("saleInputQty").value);
+var price = Number(document.getElementById("saleInputPrice").value);
+var dateVal = document.getElementById("saleInputDate").value;
+
+if (!name) { msgEl.innerHTML = '<div class="msg error">제품명을 입력해주세요.</div>'; return; }
+if (!qty || qty <= 0) { msgEl.innerHTML = '<div class="msg error">판매수량을 올바르게 입력해주세요.</div>'; return; }
+if (!price || price < 0) { msgEl.innerHTML = '<div class="msg error">판매단가를 올바르게 입력해주세요.</div>'; return; }
+
+btn.disabled = true;
+btn.textContent = "등록 중...";
+msgEl.innerHTML = "";
+try {
+var payload = { action: "saleInput", pass: adminPass, name: name, qty: qty, price: price };
+if (dateVal) payload.date = dateVal;
+var res = await apiPost(payload);
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "판매 등록에 실패했습니다.") + '</div>';
+return;
+}
+msgEl.innerHTML = '<div class="msg success">✅ 오프라인 판매 등록 완료. 남은 재고 ' + res.newCurrent + '개</div>';
+document.getElementById("saleInputName").value = "";
+document.getElementById("saleInputQty").value = "";
+document.getElementById("saleInputPrice").value = "";
+document.getElementById("saleInputDate").value = "";
+inventoryProductsLoaded = false;
+loadInventoryProducts();
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+btn.disabled = false;
+btn.textContent = "오프라인 판매 등록";
+}
+};
+// ==================== 회원관리 (비밀번호 재설정) ====================
+var foundMemberNickname = "";
+
+document.getElementById("memberFindBtn").onclick = async function () {
+var nickname = document.getElementById("memberFindNickname").value.trim();
+var msgEl = document.getElementById("memberFindMsg");
+document.getElementById("memberFoundBox").style.display = "none";
+foundMemberNickname = "";
+if (!nickname) { msgEl.innerHTML = '<div class="msg error">닉네임을 입력해주세요.</div>'; return; }
+
+var btn = document.getElementById("memberFindBtn");
+btn.disabled = true;
+btn.textContent = "조회 중...";
+msgEl.innerHTML = "";
+try {
+var res = await apiGet("adminFindMember", { pass: adminPass, nickname: nickname });
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "조회에 실패했습니다.") + '</div>';
+return;
+}
+foundMemberNickname = res.nickname;
+var joined = res.joinedAt ? new Date(res.joinedAt).toLocaleString("ko-KR") : "";
+document.getElementById("memberFoundInfo").innerHTML =
+'<b>' + escapeHtml(res.nickname) + '</b> · ' + escapeHtml(res.name) + ' · ' + escapeHtml(res.phoneMasked) +
+'<br><span style="font-size:12px; color:#888;">가입일: ' + escapeHtml(joined) + '</span>';
+document.getElementById("memberNewPassword").value = "";
+document.getElementById("memberResetMsg").innerHTML = "";
+document.getElementById("memberFoundBox").style.display = "block";
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+btn.disabled = false;
+btn.textContent = "회원 조회";
+}
+};
+
+document.getElementById("memberResetBtn").onclick = async function () {
+var newPassword = document.getElementById("memberNewPassword").value;
+var msgEl = document.getElementById("memberResetMsg");
+if (!newPassword || newPassword.length < 4) {
+msgEl.innerHTML = '<div class="msg error">새 비밀번호는 4자 이상이어야 합니다.</div>';
+return;
+}
+if (!foundMemberNickname) {
+msgEl.innerHTML = '<div class="msg error">먼저 회원을 조회해주세요.</div>';
+return;
+}
+var btn = document.getElementById("memberResetBtn");
+btn.disabled = true;
+btn.textContent = "처리 중...";
+msgEl.innerHTML = "";
+try {
+var res = await apiPost({ action: "adminResetPassword", pass: adminPass, nickname: foundMemberNickname, newPassword: newPassword });
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "재설정에 실패했습니다.") + '</div>';
+return;
+}
+msgEl.innerHTML = '<div class="msg success">✅ "' + escapeHtml(foundMemberNickname) + '"님의 비밀번호가 재설정되었습니다.</div>';
+document.getElementById("memberNewPassword").value = "";
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+btn.disabled = false;
+btn.textContent = "비밀번호 재설정";
+}
+};
+
+// ==================== 상품 등록 ====================
+document.getElementById("registerBtn").onclick = async function () {
+var name = document.getElementById("regName").value.trim();
+var price = Number(document.getElementById("regPrice").value);
+var qty = Number(document.getElementById("regQty").value) || 0;
+var cnyPrice = Number(document.getElementById("regCnyPrice").value) || 0;
+var rate = Number(document.getElementById("regRate").value) || 0;
+var fullBoxUnits = document.getElementById("regFullBoxUnits").value;
+var looseBoxUnits = document.getElementById("regLooseBoxUnits").value;
+var incomingSoon = document.getElementById("regIncomingSoon").checked;
+var isEvent = document.getElementById("regIsEvent").checked;
+var isNew = document.getElementById("regIsNew").checked;
+var isNotSample = document.getElementById("regIsNotSample").checked;
+var msgEl = document.getElementById("registerMsg");
+
+if (!name) { msgEl.innerHTML = '<div class="msg error">상품명을 입력해주세요.</div>'; return; }
+if (!incomingSoon && (!price || price <= 0)) { msgEl.innerHTML = '<div class="msg error">가격을 올바르게 입력해주세요.</div>'; return; }
+if (!editingOriginalName && qty > 0 && (!cnyPrice || !rate)) {
+msgEl.innerHTML = '<div class="msg error">초기 재고수량을 입력하셨다면 위안단가/적용환율도 함께 입력해주세요. (원가 기록을 위해 필요합니다)</div>';
+return;
+}
+
+var btn = document.getElementById("registerBtn");
+btn.disabled = true;
+btn.textContent = "등록 중...";
+msgEl.innerHTML = "";
+
+try {
+var payload = {
+action: "registerProduct", pass: adminPass, name: name, price: price, qty: qty,
+cnyPrice: cnyPrice, rate: rate, fullBoxUnits: fullBoxUnits, looseBoxUnits: looseBoxUnits,
+incomingSoon: incomingSoon, isEvent: isEvent, isNew: isNew, isNotSample: isNotSample
+};
+if (editingOriginalName) payload.originalName = editingOriginalName;
+if (compressedPhotos.length) {
+payload.photos = compressedPhotos.map(function (p) { return { base64: p.base64, mime: p.mime }; });
+}
+var res = await apiPost(payload);
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "등록에 실패했습니다.") + '</div>';
+btn.disabled = false;
+btn.textContent = editingOriginalName ? "수정 내용 등록하기" : "상품 등록하기";
+return;
+}
+msgEl.innerHTML = '<div class="msg success">✅ "' + escapeHtml(name) + '" ' +
+(res.isNewProduct ? "신규 등록되었습니다." : "정보가 갱신되었습니다.") +
+' 주문 사이트 상품 목록에 바로 노출됩니다.</div>';
+resetRegisterForm();
+loadAdminProducts();
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+btn.disabled = false;
+}
+};
+
+// ==================== 관리자 대리주문 / 대리적립 ====================
+// ==================== 회원 닉네임 검색 자동완성 (대리주문/대리적립) ====================
+var allMembersCache = null; // [{nickname, phone}]
+var allMembersLoading = null;
+
+function loadAllMembersForAutocomplete() {
+if (allMembersCache || allMembersLoading) return allMembersLoading;
+allMembersLoading = apiGet("adminMembersList", { pass: adminPass }).then(function (res) {
+if (res && res.ok) allMembersCache = res.members || [];
+else allMembersCache = [];
+return allMembersCache;
+}).catch(function () {
+allMembersCache = [];
+return allMembersCache;
+});
+return allMembersLoading;
+}
+
+/** 닉네임 입력창에 초성/부분일치 자동완성을 연결한다. onSelect(member)는 회원을 선택했을 때 호출된다. */
+function wireNicknameAutocomplete(inputId, suggBoxId, onSelect) {
+var input = document.getElementById(inputId);
+var suggBox = document.getElementById(suggBoxId);
+if (!input || !suggBox) return;
+
+function renderSuggestions() {
+var q = input.value.trim();
+var members = allMembersCache || [];
+if (!q) { closeAutocomplete(suggBox); suggBox.innerHTML = ""; return; }
+var matches = members.filter(function (m) { return chosungOrSubstringMatch(m.nickname, q); });
+if (!matches.length) {
+suggBox.innerHTML = '<div class="autocomplete-empty">일치하는 회원이 없습니다.</div>';
+} else {
+suggBox.innerHTML = matches.slice(0, 20).map(function (m) {
+return '<div class="autocomplete-item" data-nickname="' + escapeHtml(m.nickname) + '" data-phone="' + escapeHtml(m.phone || "") + '">' +
+escapeHtml(m.nickname) +
+(m.phone ? '<div class="ac-sub">' + escapeHtml(m.phone) + '</div>' : '') +
+'</div>';
+}).join("");
+}
+openAutocomplete(input, suggBox);
+Array.prototype.forEach.call(suggBox.querySelectorAll(".autocomplete-item"), function (item) {
+item.onclick = function () {
+input.value = item.getAttribute("data-nickname");
+closeAutocomplete(suggBox);
+if (typeof onSelect === "function") {
+onSelect({ nickname: item.getAttribute("data-nickname"), phone: item.getAttribute("data-phone") });
+}
+};
+});
+}
+
+input.addEventListener("focus", function () { loadAllMembersForAutocomplete().then(renderSuggestions); });
+input.addEventListener("input", renderSuggestions);
+}
+
+wireNicknameAutocomplete("proxyNickname", "proxyNicknameSuggestions", function (member) {
+if (member.phone) document.getElementById("proxyPhone").value = member.phone;
+});
+wireNicknameAutocomplete("proxyCreditNickname", "proxyCreditNicknameSuggestions", function () { /* 적립은 전화번호 입력란이 없으므로 닉네임만 채움 */ });
+wireNicknameAutocomplete("proxyShipNickname", "proxyShipNicknameSuggestions", function () { /* 닉네임만 입력받음 */ });
+
+document.getElementById("proxyShipSubmitBtn").onclick = async function () {
+var btn = document.getElementById("proxyShipSubmitBtn");
+var msgEl = document.getElementById("proxyShipMsg");
+var nickname = document.getElementById("proxyShipNickname").value.trim();
+var shipType = document.getElementById("proxyShipType").value;
+var trackingNo = document.getElementById("proxyShipTrackingNo").value.trim();
+if (!nickname) { msgEl.innerHTML = '<div class="msg error">닉네임을 입력해주세요.</div>'; return; }
+btn.disabled = true;
+btn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: "adminProxyShipOut", pass: adminPass, nickname: nickname, shipType: shipType, trackingNo: trackingNo });
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리 실패") + '</div>';
+return;
+}
+msgEl.innerHTML = '<div class="msg success">✅ ' + escapeHtml(res.nickname) + ' 님 대리 출고완료 등록되었습니다 (' + escapeHtml(shipType) + '). 누적구매실적 초기화됨</div>';
+document.getElementById("proxyShipNickname").value = "";
+document.getElementById("proxyShipType").value = "일반출고";
+document.getElementById("proxyShipTrackingNo").value = "";
+loadShipmentAdmin();
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+btn.disabled = false;
+btn.textContent = "대리 출고완료 등록";
+}
+};
+
+var proxyProducts = []; // 공개 products 캐시 (풀박스/낱박스 단위 정보 포함)
+var proxyProductsLoaded = false;
+var proxyItems = []; // [{ id, name, purchaseType, unitQty }]
+var proxyItemSeq = 0;
+
+async function loadProxyProducts() {
+if (proxyProductsLoaded) return;
+try {
+var res = await apiGet("products");
+if (!res.ok) throw new Error(res.error || "상품 목록을 불러오지 못했습니다.");
+proxyProducts = (res.products || []).filter(function (p) { return !p.incomingSoon; });
+proxyProductsLoaded = true;
+if (!proxyItems.length) addProxyItemRow();
+renderProxyItems();
+} catch (err) {
+document.getElementById("proxyItemsWrap").innerHTML =
+'<div class="msg error">상품 목록을 불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+
+function proxyTypeOptions(p) {
+if (!p) return [{ value: "개당", label: "개당", units: 1 }];
+var opts = [{ value: "개당", label: "개당", units: 1 }];
+if (p.fullBoxUnits > 0) opts.push({ value: "풀박스", label: "풀박스(" + p.fullBoxUnits + "개입)", units: p.fullBoxUnits });
+if (p.looseBoxUnits > 0) opts.push({ value: "낱박스", label: "낱박스(" + p.looseBoxUnits + "개입)", units: p.looseBoxUnits });
+return opts;
+}
+
+function addProxyItemRow() {
+proxyItemSeq++;
+proxyItems.push({ id: proxyItemSeq, name: proxyProducts[0] ? proxyProducts[0].name : "", purchaseType: "개당", unitQty: 1 });
+renderProxyItems();
+}
+
+function renderProxyItems() {
+var wrap = document.getElementById("proxyItemsWrap");
+wrap.innerHTML = "";
+proxyItems.forEach(function (item) {
+var product = proxyProducts.filter(function (p) { return p.name === item.name; })[0];
+var typeOptions = proxyTypeOptions(product);
+if (typeOptions.every(function (t) { return t.value !== item.purchaseType; })) item.purchaseType = "개당";
+
+var row = document.createElement("div");
+row.className = "my-transfer-manage";
+row.style.marginTop = "10px";
+
+var productOptionsHtml = proxyProducts.map(function (p) {
+return '<option value="' + escapeHtml(p.name) + '"' + (p.name === item.name ? ' selected' : '') + '>' +
+escapeHtml(p.name) + ' (' + formatKRW(p.price) + ', 재고 ' + p.stockQty + ')</option>';
+}).join("");
+var typeOptionsHtml = typeOptions.map(function (t) {
+return '<option value="' + t.value + '"' + (t.value === item.purchaseType ? ' selected' : '') + '>' + escapeHtml(t.label) + '</option>';
+}).join("");
+
+row.innerHTML =
+'<label>상품 (입력하여 검색 가능, 초성 지원)</label>' +
+'<div class="autocomplete-wrap">' +
+'<input type="text" class="proxy-item-product-search" placeholder="상품명 입력 또는 초성 검색" autocomplete="off" value="' + escapeHtml(item.name) + '">' +
+'<div class="autocomplete-list proxy-item-product-suggestions" style="display:none;"></div>' +
+'</div>' +
+'<select class="proxy-item-product" style="display:none;">' + productOptionsHtml + '</select>' +
+'<div style="display:flex; gap:8px; margin-top:8px;">' +
+'<div style="flex:1;">' +
+'<label>구매 방식</label>' +
+'<select class="proxy-item-type">' + typeOptionsHtml + '</select>' +
+'</div>' +
+'<div style="flex:1;">' +
+'<label>수량</label>' +
+'<input type="number" class="proxy-item-qty" min="1" value="' + item.unitQty + '">' +
+'</div>' +
+'</div>' +
+(proxyItems.length > 1 ? '<button type="button" class="small ghost proxy-item-remove-btn" style="margin-top:8px;">이 상품 삭제</button>' : '');
+
+wireProxyItemProductAutocomplete(row, item);
+row.querySelector(".proxy-item-type").onchange = function () {
+item.purchaseType = this.value;
+updateProxyOrderTotal();
+};
+row.querySelector(".proxy-item-qty").oninput = function () {
+item.unitQty = Math.max(1, parseInt(this.value, 10) || 1);
+updateProxyOrderTotal();
+};
+var removeBtn = row.querySelector(".proxy-item-remove-btn");
+if (removeBtn) {
+removeBtn.onclick = function () {
+proxyItems = proxyItems.filter(function (it) { return it.id !== item.id; });
+renderProxyItems();
+};
+}
+
+wrap.appendChild(row);
+});
+updateProxyOrderTotal();
+}
+
+/** 대리주문 상품 선택칸의 초성/검색 자동완성을 연결한다 (renderProxyItems가 매번 새 DOM을 만들기 때문에 행마다 새로 연결). */
+function wireProxyItemProductAutocomplete(row, item) {
+var searchInput = row.querySelector(".proxy-item-product-search");
+var suggBox = row.querySelector(".proxy-item-product-suggestions");
+var sel = row.querySelector(".proxy-item-product");
+
+function selectProduct(name) {
+sel.value = name;
+item.name = name;
+closeAutocomplete(suggBox);
+renderProxyItems();
+}
+
+function renderSuggestions() {
+var q = searchInput.value.trim();
+var matches = q
+? proxyProducts.filter(function (p) { return chosungOrSubstringMatch(p.name, q); })
+: proxyProducts;
+if (!matches.length) {
+suggBox.innerHTML = '<div class="autocomplete-empty">일치하는 상품이 없습니다.</div>';
+} else {
+suggBox.innerHTML = matches.slice(0, 20).map(function (p) {
+return '<div class="autocomplete-item" data-name="' + escapeHtml(p.name) + '">' +
+escapeHtml(p.name) + '<div class="ac-sub">' + formatKRW(p.price) + ' · 재고 ' + p.stockQty + '</div></div>';
+}).join("");
+}
+openAutocomplete(searchInput, suggBox);
+Array.prototype.forEach.call(suggBox.querySelectorAll(".autocomplete-item"), function (el) {
+el.onclick = function () { selectProduct(el.getAttribute("data-name")); };
+});
+}
+
+searchInput.addEventListener("focus", renderSuggestions);
+searchInput.addEventListener("input", renderSuggestions);
+}
+
+function updateProxyOrderTotal() {
+var total = 0;
+proxyItems.forEach(function (item) {
+var product = proxyProducts.filter(function (p) { return p.name === item.name; })[0];
+if (!product) return;
+var opt = proxyTypeOptions(product).filter(function (t) { return t.value === item.purchaseType; })[0];
+var units = opt ? opt.units : 1;
+total += (Number(item.unitQty) || 0) * units * (Number(product.price) || 0);
+});
+document.getElementById("proxyOrderTotal").textContent = proxyItems.length ? "예상 합계: " + formatKRW(total) : "";
+}
+
+document.getElementById("proxyAddItemBtn").onclick = function () {
+if (!proxyProductsLoaded) return;
+addProxyItemRow();
+};
+
+document.getElementById("proxyOrderSubmitBtn").onclick = async function () {
+var btn = this;
+var msgEl = document.getElementById("proxyOrderMsg");
+var nickname = document.getElementById("proxyNickname").value.trim();
+var phone = document.getElementById("proxyPhone").value.trim();
+var depositor = document.getElementById("proxyDepositor").value.trim();
+
+if (!nickname || !phone) {
+msgEl.innerHTML = '<div class="msg error">닉네임과 연락처를 입력해주세요.</div>';
+return;
+}
+if (!proxyItems.length || proxyItems.some(function (it) { return !it.name; })) {
+msgEl.innerHTML = '<div class="msg error">주문할 상품을 선택해주세요.</div>';
+return;
+}
+
+var items = proxyItems.map(function (it) {
+return { name: it.name, purchaseType: it.purchaseType, unitQty: it.unitQty };
+});
+
+btn.disabled = true;
+btn.textContent = "처리 중...";
+msgEl.innerHTML = "";
+try {
+var res = await apiPost({
+action: "adminProxyOrder", pass: adminPass,
+nickname: nickname, phone: phone, depositor: depositor, items: items
+});
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "대리주문에 실패했습니다.") + '</div>';
+return;
+}
+msgEl.innerHTML = '<div class="msg success">✅ 대리주문이 등록/확정되었습니다. 주문번호: ' + escapeHtml(String(res.orderNo)) +
+' · 합계 ' + formatKRW(res.total) + ' · 순번 ' + escapeHtml(String(res.queueNo)) + '번</div>' +
+(res.matchedMember === false
+? '<div class="msg error" style="margin-top:6px;">⚠️ 회원정보와 일치하는 계정을 찾지 못했습니다. 이 주문은 고객의 마이페이지에 표시되지 않습니다. 닉네임/연락처가 회원가입 시와 정확히 일치하는지 확인해주세요.</div>'
+: '');
+document.getElementById("proxyNickname").value = "";
+document.getElementById("proxyPhone").value = "";
+document.getElementById("proxyDepositor").value = "";
+proxyItems = [];
+addProxyItemRow();
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+btn.disabled = false;
+btn.textContent = "대리주문 등록";
+}
+};
+
+document.getElementById("proxyCreditSubmitBtn").onclick = async function () {
+var btn = this;
+var msgEl = document.getElementById("proxyCreditMsg");
+var nickname = document.getElementById("proxyCreditNickname").value.trim();
+var amount = Number(document.getElementById("proxyCreditAmount").value);
+var note = document.getElementById("proxyCreditNote").value.trim();
+
+if (!nickname) {
+msgEl.innerHTML = '<div class="msg error">닉네임을 입력해주세요.</div>';
+return;
+}
+if (!amount) {
+msgEl.innerHTML = '<div class="msg error">지급/차감할 금액을 입력해주세요. (양수: 지급, 음수: 차감)</div>';
+return;
+}
+if (!note) {
+msgEl.innerHTML = '<div class="msg error">사유를 입력해주세요.</div>';
+return;
+}
+
+btn.disabled = true;
+btn.textContent = "처리 중...";
+msgEl.innerHTML = "";
+try {
+var res = await apiPost({ action: "adminAdjustCredit", pass: adminPass, nickname: nickname, amount: amount, note: note });
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "처리에 실패했습니다.") + '</div>';
+return;
+}
+msgEl.innerHTML = '<div class="msg success">✅ 처리되었습니다. ' + escapeHtml(res.nickname) + '님의 현재 적립금: ' + formatKRW(res.newBalance) + '</div>';
+document.getElementById("proxyCreditAmount").value = "";
+document.getElementById("proxyCreditNote").value = "";
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+btn.disabled = false;
+btn.textContent = "적립금 지급/차감";
+}
+};
+
+// ==================== 대시보드 (구글시트 '대시보드' 시트 대체) ====================
+async function loadDashboard() {
+var el = document.getElementById("dashboardBody");
+el.innerHTML = '<div class="loading">불러오는 중...</div>';
+try {
+var res = await apiGet("dashboardStats", { pass: adminPass });
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+renderDashboard(res.stats);
+} catch (err) {
+el.innerHTML = '<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+document.getElementById("refreshDashboardBtn").onclick = loadDashboard;
+
+function renderDashboard(s) {
+var el = document.getElementById("dashboardBody");
+el.innerHTML =
+'<div class="dash-grid">' +
+'<div class="dash-stat"><div class="dash-label">오늘 매출</div><div class="dash-value">' + formatKRW(s.todayAmount) + '</div></div>' +
+'<div class="dash-stat"><div class="dash-label">오늘 이익</div><div class="dash-value">' + formatKRW(s.todayProfit) + '</div></div>' +
+'<div class="dash-stat"><div class="dash-label">이번달 매출</div><div class="dash-value">' + formatKRW(s.monthAmount) + '</div></div>' +
+'<div class="dash-stat"><div class="dash-label">이번달 이익</div><div class="dash-value">' + formatKRW(s.monthProfit) + '</div></div>' +
+'<div class="dash-stat' + (s.lowStockCount > 0 ? ' warn' : '') + '"><div class="dash-label">재고부족 품목수</div><div class="dash-value">' + s.lowStockCount + ' / ' + s.totalProductCount + '</div></div>' +
+'<div class="dash-stat"><div class="dash-label">총 재고금액(원가기준)</div><div class="dash-value">' + formatKRW(s.totalInventoryValue) + '</div></div>' +
+'<div class="dash-stat" style="grid-column:1 / -1;"><div class="dash-label">이번달 평균 적용환율</div><div class="dash-value">' + (s.monthAvgRate ? (s.monthAvgRate + ' 원/위안') : '이번달 입고 없음') + '</div></div>' +
+'</div>';
+}
+
+// ==================== 전체 회원목록 (구글시트 '회원' 시트 대체) ====================
+var memberFullCache = [];
+async function loadMemberFull() {
+var el = document.getElementById("memberFullBody");
+el.innerHTML = '<div class="loading">불러오는 중...</div>';
+try {
+var res = await apiGet("adminMembersFull", { pass: adminPass });
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+memberFullCache = res.members || [];
+renderMemberFull();
+} catch (err) {
+el.innerHTML = '<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+document.getElementById("refreshMemberFullBtn").onclick = loadMemberFull;
+document.getElementById("memberFullSearch").addEventListener("input", renderMemberFull);
+document.getElementById("memberFullSort").addEventListener("change", renderMemberFull);
+
+function renderMemberFull() {
+var el = document.getElementById("memberFullBody");
+var q = document.getElementById("memberFullSearch").value.trim().toLowerCase();
+var sortKey = document.getElementById("memberFullSort").value;
+var list = memberFullCache.filter(function (m) {
+if (!q) return true;
+return (m.nickname || "").toLowerCase().indexOf(q) !== -1 ||
+(m.phone || "").indexOf(q) !== -1 ||
+(m.name || "").toLowerCase().indexOf(q) !== -1 ||
+(m.address || "").toLowerCase().indexOf(q) !== -1;
+});
+list = list.slice().sort(function (a, b) {
+if (sortKey === "joinedAsc") return (a.joinedAt || "").localeCompare(b.joinedAt || "");
+if (sortKey === "lastLoginDesc") return (b.lastLogin || "").localeCompare(a.lastLogin || "");
+if (sortKey === "creditDesc") return b.creditBalance - a.creditBalance;
+if (sortKey === "nickname") return (a.nickname || "").localeCompare(b.nickname || "", "ko");
+return (b.joinedAt || "").localeCompare(a.joinedAt || ""); // joinedDesc 기본값
+});
+document.getElementById("memberFullSummary").textContent =
+"전체 " + memberFullCache.length + "명 중 " + list.length + "명 표시";
+if (!list.length) { el.innerHTML = '<div class="empty">회원이 없습니다.</div>'; return; }
+var rows = list.map(function (m) {
+var joined = m.joinedAt ? new Date(m.joinedAt).toLocaleString("ko-KR") : "";
+var lastLogin = m.lastLogin ? new Date(m.lastLogin).toLocaleString("ko-KR") : "-";
+var ipCell = m.lastLoginIp
+? escapeHtml(m.lastLoginIp) + ' <button type="button" class="small ghost member-blacklist-btn" data-ip="' + escapeHtml(m.lastLoginIp) + '" data-nickname="' + escapeHtml(m.nickname) + '" style="padding:2px 6px; font-size:11px; color:#C62828; border-color:#FFCDD2;">🚫 차단</button>'
+: "-";
+return '<tr>' +
+'<td>' + escapeHtml(m.nickname) + '</td>' +
+'<td>' + escapeHtml(m.phone || "-") + '</td>' +
+'<td>' + escapeHtml(m.name || "-") + '</td>' +
+'<td>' + escapeHtml(m.address || "-") + '</td>' +
+'<td>' + escapeHtml(joined) + '</td>' +
+'<td>' + escapeHtml(lastLogin) + '</td>' +
+'<td>' + ipCell + '</td>' +
+'<td>' + formatKRW(m.creditBalance) + '</td>' +
+'<td>' + formatKRW(m.cumBaseline) + '</td>' +
+'<td><button type="button" class="small member-detail-btn" data-nickname="' + escapeHtml(m.nickname) + '">🔍 상세보기</button></td>' +
+'</tr>';
+}).join("");
+el.innerHTML =
+'<div class="data-table-wrap"><table class="data-table">' +
+'<thead><tr><th>닉네임</th><th>연락처</th><th>이름</th><th>배송지</th><th>가입일</th><th>최근로그인</th><th>최근접속IP</th><th>적립금</th><th>누적구매기준액</th><th>상세</th></tr></thead>' +
+'<tbody>' + rows + '</tbody></table></div>';
+}
+
+document.getElementById("memberFullBody").addEventListener("click", function (e) {
+var btn = e.target.closest(".member-blacklist-btn");
+if (!btn) return;
+var ip = btn.getAttribute("data-ip");
+var nickname = btn.getAttribute("data-nickname");
+showAdminConfirmModal(
+"🚫 IP 차단",
+"'" + nickname + "' 회원의 최근접속 IP(" + ip + ")를 차단할까요?\n\n이 IP에서는 이후 로그인/주문/출고요청 등 고객 기능을 사용할 수 없게 됩니다.\n(같은 IP를 여러 회원이 공유하는 경우 - 가족/공용 와이파이 등 - 함께 영향을 받을 수 있으니 신중히 진행해주세요)",
+function () {
+btn.disabled = true;
+btn.textContent = "처리 중...";
+apiPost({ action: "adminBlacklistAdd", ip: ip, reason: nickname + " 계정 악용 의심으로 차단", pass: adminPass }).then(function (res) {
+if (!res.ok) { btn.textContent = "차단 실패"; return; }
+btn.textContent = "✅ 차단됨";
+}).catch(function () { btn.textContent = "차단 실패"; });
+}
+);
+});
+
+document.getElementById("memberFullBody").addEventListener("click", function (e) {
+var btn = e.target.closest(".member-detail-btn");
+if (!btn) return;
+openMemberDetail(btn.getAttribute("data-nickname"));
+});
+
+/** 회원 상세보기 모달 - 기본정보/구매현황/적립금/출고요청내역/특별메모를 한 화면에서 확인. */
+async function openMemberDetail(nickname) {
+var overlay = document.createElement("div");
+overlay.className = "confirm-modal-overlay";
+overlay.innerHTML = '<div class="detail-modal-box"><div class="detail-empty">불러오는 중...</div></div>';
+document.body.appendChild(overlay);
+overlay.onclick = function (e) { if (e.target === overlay) document.body.removeChild(overlay); };
+try {
+var res = await apiGet("adminMemberDetail", { pass: adminPass, nickname: nickname });
+if (!res.ok) {
+overlay.querySelector(".detail-modal-box").innerHTML =
+'<button type="button" class="detail-modal-close">✕</button><div class="msg error">' + escapeHtml(res.error || "불러오지 못했습니다.") + '</div>';
+wireDetailModalClose(overlay);
+return;
+}
+renderMemberDetailModal(overlay, res);
+} catch (err) {
+overlay.querySelector(".detail-modal-box").innerHTML =
+'<button type="button" class="detail-modal-close">✕</button><div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+wireDetailModalClose(overlay);
+}
+}
+
+function wireDetailModalClose(overlay) {
+var btn = overlay.querySelector(".detail-modal-close");
+if (btn) btn.onclick = function () { document.body.removeChild(overlay); };
+}
+
+function renderMemberDetailModal(overlay, data) {
+var m = data.member, pur = data.purchase, cr = data.credit, ships = data.shipmentRequests;
+
+var ordersHtml = pur.orders.length
+? pur.orders.map(function (o) {
+var dt = o.datetime ? new Date(o.datetime).toLocaleString("ko-KR") : "";
+var statusTxt = o.confirmed ? "확정" : "대기중";
+return '<div class="detail-row">' + escapeHtml(dt) + ' · ' + escapeHtml(o.product) + ' x' + o.qty + ' · ' + formatKRW(o.amount) +
+' · ' + statusTxt + (o.transferStatus ? ' (' + escapeHtml(o.transferStatus) + ')' : '') + '</div>';
+}).join("")
+: '<div class="detail-empty">구매 내역이 없습니다.</div>';
+
+var creditHtml = cr.history.length
+? cr.history.map(function (c) {
+var dt = c.datetime ? new Date(c.datetime).toLocaleString("ko-KR") : "";
+return '<div class="detail-row">' + escapeHtml(dt) + ' · ' + escapeHtml(c.type) + ' ' + formatKRW(c.amount) + (c.note ? ' · ' + escapeHtml(c.note) : '') + '</div>';
+}).join("")
+: '<div class="detail-empty">적립금 내역이 없습니다.</div>';
+
+var shipHtml = ships.length
+? ships.map(function (s) {
+var dt = s.datetime ? new Date(s.datetime).toLocaleString("ko-KR") : "";
+return '<div class="detail-row">' + escapeHtml(dt) + ' · ' + escapeHtml(s.status) + ' · ' + escapeHtml(s.address || "") +
+(s.customerNote ? ' · 📝 ' + escapeHtml(s.customerNote) : '') + '</div>';
+}).join("")
+: '<div class="detail-empty">출고요청 내역이 없습니다.</div>';
+
+overlay.querySelector(".detail-modal-box").innerHTML =
+'<button type="button" class="detail-modal-close">✕</button>' +
+'<h3>👤 ' + escapeHtml(m.nickname) + ' 님 상세정보</h3>' +
+'<div class="detail-section">' +
+'<h4>기본정보</h4>' +
+'<div class="detail-kv">' +
+'<div><b>연락처</b>' + escapeHtml(m.phone || "-") + '</div>' +
+'<div><b>이름</b>' + escapeHtml(m.name || "-") + '</div>' +
+'<div><b>배송지</b>' + escapeHtml(m.address || "-") + '</div>' +
+'<div><b>가입일</b>' + (m.joinedAt ? new Date(m.joinedAt).toLocaleString("ko-KR") : "-") + '</div>' +
+'<div><b>최근로그인</b>' + (m.lastLogin ? new Date(m.lastLogin).toLocaleString("ko-KR") : "-") + '</div>' +
+'<div><b>최근접속IP</b>' + escapeHtml(m.lastLoginIp || "-") + '</div>' +
+'</div></div>' +
+'<div class="detail-section">' +
+'<h4>구매현황</h4>' +
+'<div class="detail-kv">확정주문 ' + pur.orderCount + '건 · 확정금액 합계 ' + formatKRW(pur.totalConfirmedAmount) +
+' · 현재 누적구매실적(무료배송기준) ' + formatKRW(pur.cumulativeAmount) + '</div>' +
+'<div class="detail-scroll-list">' + ordersHtml + '</div>' +
+'</div>' +
+'<div class="detail-section">' +
+'<h4>적립금</h4>' +
+'<div class="detail-kv">현재 잔액 ' + formatKRW(cr.balance) + '</div>' +
+'<div class="detail-scroll-list">' + creditHtml + '</div>' +
+'</div>' +
+'<div class="detail-section">' +
+'<h4>출고요청 내역</h4>' +
+'<div class="detail-scroll-list">' + shipHtml + '</div>' +
+'</div>' +
+'<div class="detail-section">' +
+'<h4>📝 특별메모 (관리자 전용)</h4>' +
+'<textarea id="memberDetailMemo" rows="3" placeholder="이 회원에 대한 참고사항을 적어두세요">' + escapeHtml(m.adminMemo || "") + '</textarea>' +
+'<button type="button" class="primary" id="memberDetailMemoSaveBtn" style="margin-top:8px;">메모 저장</button>' +
+'<div id="memberDetailMemoMsg"></div>' +
+'</div>';
+
+wireDetailModalClose(overlay);
+document.getElementById("memberDetailMemoSaveBtn").onclick = async function () {
+var btn = document.getElementById("memberDetailMemoSaveBtn");
+var memoMsg = document.getElementById("memberDetailMemoMsg");
+var memo = document.getElementById("memberDetailMemo").value;
+btn.disabled = true;
+btn.textContent = "저장 중...";
+try {
+var res = await apiPost({ action: "setMemberAdminMemo", pass: adminPass, nickname: m.nickname, memo: memo });
+if (!res.ok) {
+memoMsg.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "저장 실패") + '</div>';
+} else {
+memoMsg.innerHTML = '<div class="msg success">✅ 저장되었습니다.</div>';
+}
+} catch (err) {
+memoMsg.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+btn.disabled = false;
+btn.textContent = "메모 저장";
+}
+};
+}
+
+// ==================== 전체 재고현황 (구글시트 '재고관리' 시트 대체) ====================
+var inventoryFullCache = [];
+async function loadInventoryFull() {
+var el = document.getElementById("inventoryFullBody");
+el.innerHTML = '<div class="loading">불러오는 중...</div>';
+try {
+var res = await apiGet("productsAdmin", { pass: adminPass });
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+inventoryFullCache = res.products || [];
+renderInventoryFull();
+} catch (err) {
+el.innerHTML = '<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+document.getElementById("refreshInventoryFullBtn").onclick = loadInventoryFull;
+document.getElementById("inventoryFullSearch").addEventListener("input", renderInventoryFull);
+document.getElementById("inventoryFullSort").addEventListener("change", renderInventoryFull);
+document.getElementById("inventoryFullLowOnly").addEventListener("change", renderInventoryFull);
+
+function renderInventoryFull() {
+var el = document.getElementById("inventoryFullBody");
+var q = document.getElementById("inventoryFullSearch").value.trim().toLowerCase();
+var sortKey = document.getElementById("inventoryFullSort").value;
+var lowOnly = document.getElementById("inventoryFullLowOnly").checked;
+var list = inventoryFullCache.filter(function (p) {
+if (lowOnly && !p.lowStock) return false;
+if (!q) return true;
+return (p.name || "").toLowerCase().indexOf(q) !== -1;
+});
+list = list.slice().sort(function (a, b) {
+if (sortKey === "stockDesc") return b.stockQty - a.stockQty;
+if (sortKey === "valueDesc") return (b.stockQty * b.cost) - (a.stockQty * a.cost);
+if (sortKey === "stockinDesc") return (b.lastStockinDate || "").localeCompare(a.lastStockinDate || "");
+if (sortKey === "name") return (a.name || "").localeCompare(b.name || "", "ko");
+return a.stockQty - b.stockQty; // stockAsc 기본값
+});
+var lowCount = inventoryFullCache.filter(function (p) { return p.lowStock; }).length;
+document.getElementById("inventoryFullSummary").textContent =
+"전체 " + inventoryFullCache.length + "개 중 " + list.length + "개 표시 (재고부족 " + lowCount + "개)";
+if (!list.length) { el.innerHTML = '<div class="empty">상품이 없습니다.</div>'; return; }
+var rows = list.map(function (p) {
+var value = p.stockQty * p.cost;
+var incomingCell = '<div class="incoming-soon-wrap" data-name="' + escapeHtml(p.name) + '">' +
+(p.incomingSoon
+? '<span class="incoming-soon-tag" style="padding:1px 6px; font-size:10px;">📦 입고예정</span> ' +
+'<button type="button" class="small ghost incoming-soon-toggle-btn" data-current="1" style="padding:1px 6px; font-size:10px;">해제</button>'
+: '<button type="button" class="small ghost incoming-soon-toggle-btn" data-current="0" style="padding:1px 6px; font-size:10px;">입고예정으로 표시</button>') +
+'<div class="incoming-soon-msg" style="font-size:10px; color:#C62828;"></div>' +
+'</div>';
+return '<tr class="' + (p.lowStock ? "low-stock" : "") + '">' +
+'<td>' + escapeHtml(p.name) + '</td>' +
+'<td class="stock-cell" data-name="' + escapeHtml(p.name) + '" data-stock="' + p.stockQty + '">' +
+'<span class="stock-view-wrap"><span class="stock-view-num">' + p.stockQty + '</span> ' +
+'<button type="button" class="small ghost stock-edit-btn" style="padding:2px 6px; font-size:11px;">✎ 수정</button></span>' +
+'</td>' +
+'<td>' + p.safety + '</td>' +
+'<td>' + formatKRW(p.cost) + '</td>' +
+'<td>' + formatKRW(p.price) + '</td>' +
+'<td>' + formatKRW(value) + '</td>' +
+'<td>' + escapeHtml(p.lastStockinDate ? new Date(p.lastStockinDate).toLocaleDateString("ko-KR") : "-") + '</td>' +
+'<td>' + (p.isSample ? '<span style="color:#B36B00; font-weight:bold;">⚠ 샘플추정</span>' : (p.isNotSample ? '샘플아님' : '-')) + '</td>' +
+'<td>' + incomingCell + '</td>' +
+'<td><button type="button" class="small ghost product-delete-btn" data-name="' + escapeHtml(p.name) + '" data-stock="' + p.stockQty + '" style="color:#C62828; border-color:#FFCDD2;">🗑 삭제</button></td>' +
+'</tr>';
+}).join("");
+el.innerHTML =
+'<div class="data-table-wrap"><table class="data-table">' +
+'<thead><tr><th>상품명</th><th>재고</th><th>안전기준</th><th>원가</th><th>판매가</th><th>재고금액</th><th>최근입고일</th><th>샘플여부</th><th>입고예정</th><th>관리</th></tr></thead>' +
+'<tbody>' + rows + '</tbody></table></div>';
+}
+
+// 전체재고현황: 재고 수량 인라인 수정 (이벤트 위임 - 표가 새로 렌더링될 때마다 다시 붙일 필요 없음)
+document.getElementById("inventoryFullBody").addEventListener("click", function (e) {
+var editBtn = e.target.closest(".stock-edit-btn");
+if (editBtn) {
+var td = editBtn.closest(".stock-cell");
+var current = td.getAttribute("data-stock");
+td.innerHTML =
+'<span class="stock-edit-wrap" style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">' +
+'<input type="number" min="0" class="stock-edit-input" value="' + current + '" style="width:64px; padding:4px;">' +
+'<button type="button" class="small stock-save-btn">저장</button>' +
+'<button type="button" class="small ghost stock-cancel-btn">취소</button>' +
+'<span class="stock-edit-msg" style="width:100%; font-size:11px; color:#C62828;"></span>' +
+'</span>';
+td.querySelector(".stock-edit-input").focus();
+return;
+}
+var cancelBtn = e.target.closest(".stock-cancel-btn");
+if (cancelBtn) { renderInventoryFull(); return; }
+var saveBtn = e.target.closest(".stock-save-btn");
+if (saveBtn) {
+var td2 = saveBtn.closest(".stock-cell");
+var name2 = td2.getAttribute("data-name");
+var input = td2.querySelector(".stock-edit-input");
+var msgEl = td2.querySelector(".stock-edit-msg");
+var newStock = Number(input.value);
+if (isNaN(newStock) || newStock < 0) { msgEl.textContent = "재고 수량을 올바르게 입력해주세요."; return; }
+saveBtn.disabled = true;
+saveBtn.textContent = "저장 중...";
+apiPost({ action: "adminSetStock", name: name2, stockQty: newStock, pass: adminPass }).then(function (res) {
+if (!res.ok) {
+msgEl.textContent = res.error || "저장에 실패했습니다.";
+saveBtn.disabled = false;
+saveBtn.textContent = "저장";
+return;
+}
+loadInventoryFull();
+}).catch(function (err) {
+msgEl.textContent = "네트워크 오류: " + (err.message || err);
+saveBtn.disabled = false;
+saveBtn.textContent = "저장";
+});
+return;
+}
+var incomingBtn = e.target.closest(".incoming-soon-toggle-btn");
+if (incomingBtn) {
+var wrap = incomingBtn.closest(".incoming-soon-wrap");
+var pname = wrap.getAttribute("data-name");
+var turningOn = incomingBtn.getAttribute("data-current") === "0";
+var incomingMsgEl = wrap.querySelector(".incoming-soon-msg");
+incomingBtn.disabled = true;
+incomingMsgEl.textContent = "";
+apiPost({ action: "setIncomingSoon", name: pname, incomingSoon: turningOn, pass: adminPass }).then(function (res) {
+if (!res.ok) {
+incomingMsgEl.textContent = res.error || "처리에 실패했습니다.";
+incomingBtn.disabled = false;
+return;
+}
+loadInventoryFull();
+loadAdminProducts();
+}).catch(function (err) {
+incomingMsgEl.textContent = "네트워크 오류: " + (err.message || err);
+incomingBtn.disabled = false;
+});
+return;
+}
+var deleteBtn = e.target.closest(".product-delete-btn");
+if (deleteBtn) {
+var delName = deleteBtn.getAttribute("data-name");
+var delStock = Number(deleteBtn.getAttribute("data-stock")) || 0;
+showAdminConfirmModal(
+"🗑 상품 삭제",
+"'" + delName + "' 상품을 삭제할까요?" + (delStock > 0 ? "\n\n⚠ 현재 재고가 " + delStock + "개 남아있습니다. 삭제하면 재고관리/주문 사이트에서 이 상품이 완전히 사라집니다." : "\n\n주문 사이트/재고관리에서 완전히 사라집니다.") + "\n(과거 주문/판매 기록은 그대로 남습니다)",
+function () {
+deleteBtn.disabled = true;
+deleteBtn.textContent = "삭제 중...";
+apiPost({ action: "deleteProduct", name: delName, pass: adminPass }).then(function (res) {
+if (!res.ok) {
+deleteBtn.disabled = false;
+deleteBtn.textContent = "🗑 삭제";
+showAdminConfirmModal("삭제 실패", res.error || "삭제에 실패했습니다.", function () {});
+return;
+}
+loadInventoryFull();
+loadAdminProducts();
+}).catch(function (err) {
+deleteBtn.disabled = false;
+deleteBtn.textContent = "🗑 삭제";
+showAdminConfirmModal("네트워크 오류", String(err.message || err), function () {});
+});
+}
+);
+}
+});
+
+// ==================== 판매·입고 이력 (구글시트 '판매기록'/'입고기록' 시트 대체) ====================
+var saleLogCache = { saleLog: [], stockinLog: [] };
+var saleLogMode = "sale"; // sale | stockin
+async function loadSaleLog() {
+var el = document.getElementById("saleLogBody");
+el.innerHTML = '<div class="loading">불러오는 중...</div>';
+try {
+var res = await apiGet("saleStockLog", { pass: adminPass, limit: 200 });
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+saleLogCache = { saleLog: res.saleLog || [], stockinLog: res.stockinLog || [] };
+renderSaleLog();
+} catch (err) {
+el.innerHTML = '<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+document.getElementById("refreshSaleLogBtn").onclick = loadSaleLog;
+document.getElementById("saleLogSearch").addEventListener("input", renderSaleLog);
+document.getElementById("saleLogToggleSale").onclick = function () {
+saleLogMode = "sale";
+document.getElementById("saleLogToggleSale").classList.add("active");
+document.getElementById("saleLogToggleStockin").classList.remove("active");
+renderSaleLog();
+};
+document.getElementById("saleLogToggleStockin").onclick = function () {
+saleLogMode = "stockin";
+document.getElementById("saleLogToggleStockin").classList.add("active");
+document.getElementById("saleLogToggleSale").classList.remove("active");
+renderSaleLog();
+};
+
+function renderSaleLog() {
+var el = document.getElementById("saleLogBody");
+var q = document.getElementById("saleLogSearch").value.trim().toLowerCase();
+if (saleLogMode === "sale") {
+var list = saleLogCache.saleLog.filter(function (r) { return !q || (r.name || "").toLowerCase().indexOf(q) !== -1; });
+document.getElementById("saleLogSummary").textContent = "최근 " + saleLogCache.saleLog.length + "건 중 " + list.length + "건 표시";
+if (!list.length) { el.innerHTML = '<div class="empty">판매 기록이 없습니다.</div>'; return; }
+var rows = list.map(function (r) {
+return '<tr><td>' + escapeHtml(r.date ? new Date(r.date).toLocaleString("ko-KR") : "") + '</td>' +
+'<td>' + escapeHtml(r.name) + '</td><td>' + r.qty + '</td><td>' + formatKRW(r.price) + '</td>' +
+'<td>' + formatKRW(r.amount) + '</td><td>' + formatKRW(r.profit) + '</td></tr>';
+}).join("");
+el.innerHTML =
+'<div class="data-table-wrap"><table class="data-table">' +
+'<thead><tr><th>일시</th><th>상품명</th><th>수량</th><th>단가</th><th>금액</th><th>이익</th></tr></thead>' +
+'<tbody>' + rows + '</tbody></table></div>';
+} else {
+var list2 = saleLogCache.stockinLog.filter(function (r) { return !q || (r.name || "").toLowerCase().indexOf(q) !== -1; });
+document.getElementById("saleLogSummary").textContent = "최근 " + saleLogCache.stockinLog.length + "건 중 " + list2.length + "건 표시";
+if (!list2.length) { el.innerHTML = '<div class="empty">입고 기록이 없습니다.</div>'; return; }
+var rows2 = list2.map(function (r) {
+return '<tr><td>' + escapeHtml(r.date ? new Date(r.date).toLocaleString("ko-KR") : "") + '</td>' +
+'<td>' + escapeHtml(r.name) + '</td><td>' + r.qty + '</td><td>' + r.cnyPrice + ' CNY</td>' +
+'<td>' + r.rate + '</td><td>' + formatKRW(r.priceKrw) + '</td><td>' + formatKRW(r.amount) + '</td></tr>';
+}).join("");
+el.innerHTML =
+'<div class="data-table-wrap"><table class="data-table">' +
+'<thead><tr><th>일시</th><th>상품명</th><th>수량</th><th>위안단가</th><th>환율</th><th>입고단가</th><th>금액</th></tr></thead>' +
+'<tbody>' + rows2 + '</tbody></table></div>';
+}
+}
+
+// ==================== IP 차단관리 (악의적 주문/출고요청 반복 사용자 대응) ====================
+var blacklistCache = [];
+async function loadBlacklist() {
+var el = document.getElementById("blacklistBody");
+el.innerHTML = '<div class="loading">불러오는 중...</div>';
+try {
+var res = await apiGet("adminBlacklistList", { pass: adminPass });
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+blacklistCache = res.list || [];
+renderBlacklist();
+} catch (err) {
+el.innerHTML = '<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+document.getElementById("refreshBlacklistBtn").onclick = loadBlacklist;
+
+function renderBlacklist() {
+var el = document.getElementById("blacklistBody");
+if (!blacklistCache.length) { el.innerHTML = '<div class="empty">차단된 IP가 없습니다.</div>'; return; }
+var rows = blacklistCache.map(function (b) {
+return '<tr>' +
+'<td>' + escapeHtml(b.ip) + '</td>' +
+'<td>' + escapeHtml(b.reason || "-") + '</td>' +
+'<td>' + escapeHtml(b.createdAt ? new Date(b.createdAt).toLocaleString("ko-KR") : "") + '</td>' +
+'<td><button type="button" class="small ghost blacklist-remove-btn" data-ip="' + escapeHtml(b.ip) + '" style="color:#C62828; border-color:#FFCDD2;">해제</button></td>' +
+'</tr>';
+}).join("");
+el.innerHTML =
+'<div class="data-table-wrap"><table class="data-table">' +
+'<thead><tr><th>IP 주소</th><th>사유</th><th>차단일시</th><th></th></tr></thead>' +
+'<tbody>' + rows + '</tbody></table></div>';
+}
+
+document.getElementById("blacklistBody").addEventListener("click", async function (e) {
+var btn = e.target.closest(".blacklist-remove-btn");
+if (!btn) return;
+var ip = btn.getAttribute("data-ip");
+btn.disabled = true;
+btn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: "adminBlacklistRemove", ip: ip, pass: adminPass });
+if (!res.ok) {
+document.getElementById("blacklistMsg").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "해제 실패") + '</div>';
+btn.disabled = false;
+btn.textContent = "해제";
+return;
+}
+loadBlacklist();
+} catch (err) {
+document.getElementById("blacklistMsg").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+btn.disabled = false;
+btn.textContent = "해제";
+}
+});
+
+document.getElementById("blacklistAddBtn").onclick = async function () {
+var ip = document.getElementById("blacklistIpInput").value.trim();
+var reason = document.getElementById("blacklistReasonInput").value.trim();
+var msgEl = document.getElementById("blacklistMsg");
+if (!ip) { msgEl.innerHTML = '<div class="msg error">차단할 IP 주소를 입력해주세요.</div>'; return; }
+var btn = document.getElementById("blacklistAddBtn");
+btn.disabled = true;
+btn.textContent = "처리 중...";
+try {
+var res = await apiPost({ action: "adminBlacklistAdd", ip: ip, reason: reason, pass: adminPass });
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "차단 추가 실패") + '</div>';
+btn.disabled = false;
+btn.textContent = "🚫 차단 추가";
+return;
+}
+msgEl.innerHTML = '<div class="msg success">✅ ' + escapeHtml(ip) + ' 차단되었습니다.</div>';
+document.getElementById("blacklistIpInput").value = "";
+document.getElementById("blacklistReasonInput").value = "";
+btn.disabled = false;
+btn.textContent = "🚫 차단 추가";
+loadBlacklist();
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+btn.disabled = false;
+btn.textContent = "🚫 차단 추가";
+}
+};
+
+</script>
+</body>
+</html>

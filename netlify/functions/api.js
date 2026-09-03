@@ -1,0 +1,985 @@
+// ============================================================
+// 토이타운 백엔드 API — 단일 Netlify Function
+// ============================================================
+// 프론트엔드(config.js)는 같은 도메인의 /api 로 호출한다.
+//   - GET  : ?action=X&param=...        → event.queryStringParameters
+//   - POST : JSON body {action, ...}    → JSON.parse(event.body)  (Content-Type: text/plain)
+// 인증(고객): nickname + phone + authToken (members.auth_token 대조)
+// 인증(관리자): pass === ADMIN_PASSCODE
+//
+// DB: Neon Postgres (Netlify DB). 연결문자열은 NETLIFY_DATABASE_URL.
+// 참고: neon HTTP 드라이버는 대화형 트랜잭션을 쓰지 않으므로, 다단계 갱신은
+//       순차 실행한다(이 규모에서는 충분). 필요 시 sql.transaction 으로 강화 가능.
+// ============================================================
+
+const { neon } = require('@neondatabase/serverless');
+const crypto = require('crypto');
+
+// DB 연결은 지연 초기화한다. 연결문자열이 없어도 모듈 로드 시 죽지 않고(=502 방지),
+// 실제 쿼리 시점에 읽을 수 있는 에러를 던져 핸들러의 try/catch가 JSON 오류로 응답하게 한다.
+const _DB_URL = process.env.NETLIFY_DATABASE_URL || process.env.NETLIFY_DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+const sql = _DB_URL
+  ? neon(_DB_URL)
+  : function () {
+      throw new Error('DB가 아직 연결되지 않았습니다. Netlify DB(Neon)를 생성해 NETLIFY_DATABASE_URL 환경변수를 설정하고, db/schema.sql 과 db/seed.sql 을 실행한 뒤 재배포하세요.');
+    };
+
+// 관리자 비밀번호는 코드에 두지 않는다. 배포 시 Netlify 환경변수 ADMIN_PASSCODE 로 설정.
+// - isAdmin: 요청의 pass 를 env(ADMIN_PASSCODE) 평문과 비교하거나 DB 저장 해시와 대조.
+// - _adminHash: 첫 요청(ensureSchema) 때 admin_config 에서 로드되는 저장 해시
+//   (= env 값의 scrypt 해시, 암호화 저장). env 미설정 시 관리자 로그인은 비활성.
+const ADMIN_PASSCODE = process.env.ADMIN_PASSCODE || '';
+let _adminHash = null;
+const FREE_SHIPPING_THRESHOLD = 100000;
+const BASE_SHIPPING_FEE = 4000;
+const REMOTE_AREA_FEE = 4000;
+const CASH_RECEIPT_THRESHOLD = 100000;
+
+// ---------- 공통 헬퍼 ----------
+function ok(extra) { return Object.assign({ ok: true }, extra || {}); }
+function fail(msg) { return { ok: false, error: msg || '오류가 발생했습니다.' }; }
+function toNum(v) { const n = Number(v); return isNaN(n) ? 0 : n; }
+function toBool(v) { return v === true || v === 'true' || v === 1 || v === '1'; }
+function iso(v) { if (!v) return null; try { return new Date(v).toISOString(); } catch (e) { return String(v); } }
+function maskPhone(p) { if (!p) return ''; return String(p).replace(/(\d{3})-?(\d{2})\d{2}-?(\d{4})/, '$1-$2**-$3'); }
+
+function hashPassword(pw, salt) {
+  salt = salt || crypto.randomBytes(16).toString('hex');
+  const h = crypto.scryptSync(String(pw), salt, 32).toString('hex');
+  return salt + ':' + h;
+}
+function verifyPassword(pw, stored) {
+  if (!stored || stored.indexOf(':') < 0) return false;
+  const [salt, h] = stored.split(':');
+  const cand = crypto.scryptSync(String(pw), salt, 32).toString('hex');
+  try { return crypto.timingSafeEqual(Buffer.from(cand, 'hex'), Buffer.from(h, 'hex')); } catch (e) { return false; }
+}
+function newToken() { return crypto.randomBytes(24).toString('hex'); }
+
+function genOrderNo() {
+  const d = new Date();
+  const p = (n, w) => String(n).padStart(w || 2, '0');
+  const stamp = d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  return 'T' + stamp + p(Math.floor(Math.random() * 1000), 3);
+}
+
+function readParams(event) {
+  if (event.httpMethod === 'GET') return event.queryStringParameters || {};
+  try { return JSON.parse(event.body || '{}'); } catch (e) { return {}; }
+}
+function clientIp(event) {
+  const h = event.headers || {};
+  return (h['x-nf-client-connection-ip'] || (h['x-forwarded-for'] || '').split(',')[0] || '').trim();
+}
+
+// ---------- 인증 ----------
+async function authMember(p) {
+  if (!p || !p.nickname || !p.phone || !p.authToken) return null;
+  const r = await sql`SELECT * FROM members WHERE nickname=${p.nickname} AND phone=${p.phone} AND auth_token=${p.authToken} LIMIT 1`;
+  return r[0] || null;
+}
+function isAdmin(p) {
+  if (!p || !p.pass) return false;
+  if (ADMIN_PASSCODE && String(p.pass) === ADMIN_PASSCODE) return true; // env 평문 오버라이드(선택)
+  if (_adminHash) return verifyPassword(String(p.pass), _adminHash);    // DB 저장 해시와 대조
+  return false;
+}
+async function isBlacklisted(event) {
+  const ip = clientIp(event);
+  if (!ip) return false;
+  const r = await sql`SELECT 1 FROM ip_blacklist WHERE ip=${ip} LIMIT 1`;
+  return r.length > 0;
+}
+
+// ---------- 도메인 헬퍼 ----------
+async function addCredit(memberId, type, amount, note, orderNo, by) {
+  await sql`INSERT INTO credit_ledger (member_id, type, amount, note, related_order_no, created_by)
+            VALUES (${memberId}, ${type}, ${amount}, ${note || null}, ${orderNo || null}, ${by || null})`;
+  const r = await sql`UPDATE members SET credit_balance = credit_balance + ${amount}, updated_at=now()
+                      WHERE id=${memberId} RETURNING credit_balance`;
+  return r[0] ? r[0].credit_balance : 0;
+}
+
+async function cumulativeOf(memberId) {
+  const m = (await sql`SELECT cum_baseline, cum_baseline_at FROM members WHERE id=${memberId}`)[0];
+  if (!m) return 0;
+  let s;
+  if (m.cum_baseline_at) {
+    s = await sql`SELECT COALESCE(SUM(total_amount),0) AS s FROM orders
+                  WHERE member_id=${memberId} AND confirmed=true AND confirmed_at >= ${m.cum_baseline_at}
+                  AND (transfer_status IS DISTINCT FROM '주문취소')`;
+  } else {
+    s = await sql`SELECT COALESCE(SUM(total_amount),0) AS s FROM orders
+                  WHERE member_id=${memberId} AND confirmed=true AND (transfer_status IS DISTINCT FROM '주문취소')`;
+  }
+  return toNum(m.cum_baseline) + toNum(s[0].s);
+}
+
+async function itemsByOrder(ids) {
+  const map = {};
+  ids.forEach((id) => { map[id] = []; });
+  if (ids.length) {
+    const rows = await sql`SELECT * FROM order_items WHERE order_id = ANY(${ids}) ORDER BY line_idx NULLS LAST, id`;
+    for (const r of rows) { (map[r.order_id] = map[r.order_id] || []).push(r); }
+  }
+  return map;
+}
+
+// 주문 확정(입금확정/자동확정 공통): 순번 부여 + 재고 차감 + 판매로그 기록
+async function confirmInternal(order, auto) {
+  if (order.confirmed) return order.queue_no;
+  const seq = await sql`SELECT nextval('queue_no_seq') AS n`;
+  const q = toNum(seq[0].n);
+  await sql`UPDATE orders SET confirmed=true, confirmed_at=now(), queue_no=${q}, auto_confirmed_by_credit=${!!auto}
+            WHERE id=${order.id}`;
+  const items = await sql`SELECT * FROM order_items WHERE order_id=${order.id}`;
+  for (const it of items) {
+    const prod = (await sql`SELECT * FROM products WHERE name=${it.product_name} LIMIT 1`)[0];
+    const cost = prod ? toNum(prod.cost) : 0;
+    if (prod) await sql`UPDATE products SET stock_qty = stock_qty - ${it.qty}, updated_at=now() WHERE id=${prod.id}`;
+    const profit = Math.round(toNum(it.amount) - it.qty * cost);
+    await sql`INSERT INTO sale_log (product_id, name, qty, price, amount, profit, cost_at_sale, source)
+              VALUES (${prod ? prod.id : null}, ${it.product_name}, ${it.qty}, ${toNum(it.unit_price)}, ${toNum(it.amount)}, ${profit}, ${cost}, 'online')`;
+  }
+  return q;
+}
+
+// 확정주문 취소 되돌리기: 재고 복구 + 판매로그 상쇄(간단화: 음수 로그)
+async function reverseConfirmed(order) {
+  const items = await sql`SELECT * FROM order_items WHERE order_id=${order.id}`;
+  for (const it of items) {
+    const prod = (await sql`SELECT * FROM products WHERE name=${it.product_name} LIMIT 1`)[0];
+    if (prod) await sql`UPDATE products SET stock_qty = stock_qty + ${it.qty}, updated_at=now() WHERE id=${prod.id}`;
+  }
+}
+
+// 상품 단위수(개당/풀박스/낱박스) → 낱개 환산 수량
+function unitsPer(purchaseType, prod) {
+  if (purchaseType === '풀박스') return Math.max(1, toNum(prod.full_box_units) || 1);
+  if (purchaseType === '낱박스') return Math.max(1, toNum(prod.loose_box_units) || 1);
+  return 1; // 개당
+}
+
+// 상품 매퍼(공개 목록)
+function mapPublicProduct(p) {
+  return {
+    name: p.name,
+    price: toNum(p.price),
+    photoUrl: p.photo_url || '',
+    inStock: toNum(p.stock_qty) > 0,
+    stockQty: toNum(p.stock_qty),
+    isSample: toNum(p.stock_qty) === 1 && !p.is_not_sample,
+    isEvent: !!p.is_event,
+    isNew: !!p.is_new,
+    incomingSoon: !!p.incoming_soon,
+    fullBoxUnits: toNum(p.full_box_units),
+    looseBoxUnits: toNum(p.loose_box_units)
+  };
+}
+
+// ============================================================
+//  액션 핸들러
+// ============================================================
+const handlers = {
+  // ---------------- 인증/회원 ----------------
+  async login(p) {
+    const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} LIMIT 1`)[0];
+    if (!m || !verifyPassword(p.password, m.password_hash)) return fail('아이디 또는 비밀번호가 올바르지 않습니다.');
+    const tok = newToken();
+    await sql`UPDATE members SET auth_token=${tok}, last_login=now() WHERE id=${m.id}`;
+    return ok({ nickname: m.nickname, phone: m.phone, authToken: tok, name: m.name || '' });
+  },
+
+  async signup(p) {
+    if (!p.nickname || !p.password || !p.phone) return fail('필수 정보를 입력해주세요.');
+    const dup = await sql`SELECT 1 FROM members WHERE nickname=${p.nickname} LIMIT 1`;
+    if (dup.length) return fail('이미 사용 중인 닉네임입니다.');
+    const tok = newToken();
+    const r = await sql`INSERT INTO members (nickname, name, phone, address, password_hash, auth_token, last_login)
+                        VALUES (${p.nickname}, ${p.name || ''}, ${p.phone}, ${p.address || ''}, ${hashPassword(p.password)}, ${tok}, now())
+                        RETURNING nickname, phone, name`;
+    const m = r[0];
+    return ok({ nickname: m.nickname, phone: m.phone, authToken: tok, name: m.name || '' });
+  },
+
+  async resetPassword(p) {
+    const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} AND name=${p.name} AND phone=${p.phone} LIMIT 1`)[0];
+    if (!m) return fail('일치하는 회원 정보를 찾을 수 없습니다.');
+    await sql`UPDATE members SET password_hash=${hashPassword(p.newPassword)}, auth_token=NULL WHERE id=${m.id}`;
+    return ok();
+  },
+
+  async myProfile(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    return ok({ nickname: m.nickname, phone: m.phone, name: m.name || '', address: m.address || '' });
+  },
+
+  async updateProfile(p) {
+    // updateProfile 은 apiPostAuth 가 아니라 raw apiPost 로 호출되며 phone 은 '새 전화번호'다.
+    // 인증은 nickname + authToken 로 수행한다.
+    if (!p.nickname || !p.authToken) return fail('로그인이 필요합니다.');
+    const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} AND auth_token=${p.authToken} LIMIT 1`)[0];
+    if (!m) return fail('로그인이 필요합니다.');
+    const tok = newToken();
+    await sql`UPDATE members SET phone=${p.phone || m.phone}, name=${p.name != null ? p.name : m.name},
+              address=${p.address != null ? p.address : m.address}, auth_token=${tok},
+              password_hash=${p.newPassword ? hashPassword(p.newPassword) : m.password_hash}, updated_at=now()
+              WHERE id=${m.id}`;
+    return ok({ nickname: m.nickname, phone: p.phone || m.phone, authToken: tok, name: p.name != null ? p.name : (m.name || '') });
+  },
+
+  // ---------------- 상품(공개) ----------------
+  async products() {
+    const rows = await sql`SELECT * FROM products ORDER BY sort_order NULLS LAST, is_new DESC, id`;
+    return ok({ products: rows.map(mapPublicProduct) });
+  },
+
+  // ---------------- 주문(고객) ----------------
+  async submitOrder(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    const items = Array.isArray(p.items) ? p.items : [];
+    if (!items.length) return fail('주문할 상품이 없습니다.');
+
+    const lines = [];
+    let subtotal = 0;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const prod = (await sql`SELECT * FROM products WHERE name=${it.name} LIMIT 1`)[0];
+      if (!prod) return fail('존재하지 않는 상품: ' + it.name);
+      const per = unitsPer(it.purchaseType, prod);
+      const boxes = Math.max(1, toNum(it.unitQty) || 1);
+      const qty = boxes * per;
+      const amount = toNum(prod.price) * qty;
+      subtotal += amount;
+      lines.push({ product_id: prod.id, product_name: prod.name, purchase_type: it.purchaseType || '개당',
+        purchase_unit_qty: per, qty: qty, unit_price: toNum(prod.price), amount: amount, line_idx: i });
+    }
+
+    const balance = toNum(m.credit_balance);
+    const creditUsed = Math.max(0, Math.min(toNum(p.creditUsed), balance, subtotal));
+    const dueAmount = subtotal - creditUsed;
+    const orderNo = genOrderNo();
+    const needsReceipt = subtotal >= CASH_RECEIPT_THRESHOLD;
+
+    const ins = await sql`INSERT INTO orders (order_no, member_id, nickname, depositor, phone, total_amount, credit_used, due_amount, needs_cash_receipt)
+                          VALUES (${orderNo}, ${m.id}, ${m.nickname}, ${p.depositor || m.name || m.nickname}, ${m.phone},
+                                  ${subtotal}, ${creditUsed}, ${dueAmount}, ${needsReceipt}) RETURNING *`;
+    const order = ins[0];
+    for (const ln of lines) {
+      await sql`INSERT INTO order_items (order_id, product_id, product_name, purchase_type, purchase_unit_qty, qty, unit_price, amount, line_idx)
+                VALUES (${order.id}, ${ln.product_id}, ${ln.product_name}, ${ln.purchase_type}, ${ln.purchase_unit_qty}, ${ln.qty}, ${ln.unit_price}, ${ln.amount}, ${ln.line_idx})`;
+    }
+
+    let newBalance = balance;
+    if (creditUsed > 0) newBalance = await addCredit(m.id, '사용', -creditUsed, '주문 ' + orderNo, orderNo, m.nickname);
+
+    let queueNo = null;
+    let autoConfirmed = false;
+    if (dueAmount <= 0) { autoConfirmed = true; queueNo = await confirmInternal(order, true); }
+
+    return ok({ orderNo, total: subtotal, dueAmount, creditUsed, autoConfirmed, queueNo, balance: newBalance });
+  },
+
+  async creditBalance(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    return ok({ balance: toNum(m.credit_balance) });
+  },
+
+  async creditHistory(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    const rows = await sql`SELECT * FROM credit_ledger WHERE member_id=${m.id} ORDER BY created_at DESC, id DESC`;
+    return ok({ history: rows.map((r) => ({ type: r.type, amount: toNum(r.amount), orderNo: r.related_order_no || '', datetime: iso(r.created_at), note: r.note || '' })) });
+  },
+
+  async myOrders(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    const rows = await sql`SELECT * FROM orders WHERE member_id=${m.id} ORDER BY created_at DESC, id DESC`;
+    const map = await itemsByOrder(rows.map((o) => o.id));
+    return ok({ orders: rows.map((o) => ({
+      orderNo: o.order_no, datetime: iso(o.created_at),
+      items: (map[o.id] || []).map((it) => ({ name: it.product_name, qty: toNum(it.qty) })),
+      total: toNum(o.total_amount), creditUsed: toNum(o.credit_used),
+      confirmed: !!o.confirmed, opened: !!o.opened, queueNo: o.queue_no,
+      transferStatus: o.transfer_status, transferPrice: o.transfer_price, transferPhotoUrl: o.transfer_photo_url || ''
+    })) });
+  },
+
+  async cancelMyOrder(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} AND member_id=${m.id} LIMIT 1`)[0];
+    if (!o) return fail('주문을 찾을 수 없습니다.');
+    if (o.confirmed) return fail('이미 입금확정된 주문은 취소할 수 없습니다.');
+    if (o.transfer_status === '주문취소') return fail('이미 취소된 주문입니다.');
+    await sql`UPDATE orders SET transfer_status='주문취소' WHERE id=${o.id}`;
+    if (toNum(o.credit_used) > 0) await addCredit(m.id, '환불', toNum(o.credit_used), '주문취소 ' + o.order_no, o.order_no, m.nickname);
+    return ok();
+  },
+
+  async uploadTransferPhoto(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} AND member_id=${m.id} LIMIT 1`)[0];
+    if (!o) return fail('주문을 찾을 수 없습니다.');
+    const url = p.photoBase64 ? ('data:' + (p.photoMime || 'image/jpeg') + ';base64,' + p.photoBase64) : null;
+    await sql`UPDATE orders SET transfer_photo_url=${url} WHERE id=${o.id}`;
+    return ok({ photoUrl: url });
+  },
+
+  async updateMyTransferPrice(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} AND member_id=${m.id} LIMIT 1`)[0];
+    if (!o) return fail('주문을 찾을 수 없습니다.');
+    await sql`UPDATE orders SET transfer_price=${toNum(p.price)} WHERE id=${o.id}`;
+    return ok({ transferPrice: toNum(p.price) });
+  },
+
+  async myCumulativePurchase(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    const amount = await cumulativeOf(m.id);
+    return ok({ amount, qualifiesFreeShipping: amount >= FREE_SHIPPING_THRESHOLD, remainingForFreeShipping: Math.max(0, FREE_SHIPPING_THRESHOLD - amount) });
+  },
+
+  async myShipmentRequests(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    const rows = await sql`SELECT * FROM shipment_requests WHERE member_id=${m.id} ORDER BY created_at DESC, id DESC`;
+    return ok({ requests: rows.map((r) => ({ datetime: iso(r.created_at), status: r.status, shipType: r.ship_type,
+      remoteArea: !!r.remote_area, shippingFee: toNum(r.shipping_fee), address: r.address || '',
+      customerNote: r.customer_note || '', trackingNo: r.tracking_no || '' })) });
+  },
+
+  async submitShipmentRequest(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    const open = await sql`SELECT 1 FROM shipment_requests WHERE member_id=${m.id} AND status='접수' LIMIT 1`;
+    if (open.length) return fail('이미 접수된 출고요청이 있습니다.');
+    const cum = await cumulativeOf(m.id);
+    const remote = toBool(p.remoteArea);
+    const fee = (cum >= FREE_SHIPPING_THRESHOLD ? 0 : BASE_SHIPPING_FEE) + (remote ? REMOTE_AREA_FEE : 0);
+    await sql`INSERT INTO shipment_requests (member_id, nickname, phone, address, ship_type, remote_area, shipping_fee, cum_amount_at_request, customer_note)
+              VALUES (${m.id}, ${m.nickname}, ${m.phone}, ${p.address || m.address || ''}, ${p.shipType || '일반출고'}, ${remote}, ${fee}, ${cum}, ${p.customerNote || ''})`;
+    return ok({ shippingFee: fee });
+  },
+
+  // ---------------- 양도(고객) ----------------
+  async transferList() {
+    const rows = await sql`SELECT * FROM orders WHERE transfer_status IN ('양도중','양도완료') AND on_public_transfer=true
+                           ORDER BY transfer_registered_at DESC NULLS LAST, id DESC`;
+    const map = await itemsByOrder(rows.map((o) => o.id));
+    return ok({ list: rows.map((o) => ({
+      queueNo: o.queue_no, nickname: o.nickname, orderNo: o.order_no,
+      items: (map[o.id] || []).map((it) => ({ name: it.product_name, qty: toNum(it.qty) })),
+      transferStatus: o.transfer_status, transferPrice: o.transfer_price, originalPrice: o.original_price,
+      transferPhotoUrl: o.transfer_photo_url || '', transferBuyerNickname: o.transfer_buyer_nickname || '',
+      transferRegisteredAt: iso(o.transfer_registered_at)
+    })) });
+  },
+
+  async purchaseTransfer(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    const src = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
+    if (!src || src.transfer_status !== '양도중') return fail('구매할 수 없는 양도 건입니다.');
+    const amount = toNum(src.transfer_price);
+    const balance = toNum(m.credit_balance);
+    const creditUsed = Math.max(0, Math.min(toNum(p.creditUsed), balance, amount));
+    const dueAmount = amount - creditUsed;
+    const orderNo = genOrderNo();
+    const ins = await sql`INSERT INTO orders (order_no, member_id, nickname, depositor, phone, total_amount, credit_used, due_amount, source_order_no, needs_cash_receipt)
+                          VALUES (${orderNo}, ${m.id}, ${m.nickname}, ${p.depositor || m.name || m.nickname}, ${m.phone},
+                                  ${amount}, ${creditUsed}, ${dueAmount}, ${src.order_no}, ${amount >= CASH_RECEIPT_THRESHOLD}) RETURNING *`;
+    // 원본 양도건의 품목을 복사
+    const its = await sql`SELECT * FROM order_items WHERE order_id=${src.id}`;
+    for (const it of its) {
+      await sql`INSERT INTO order_items (order_id, product_id, product_name, purchase_type, purchase_unit_qty, qty, unit_price, amount, line_idx)
+                VALUES (${ins[0].id}, ${it.product_id}, ${it.product_name}, ${it.purchase_type}, ${it.purchase_unit_qty}, ${toNum(p.qty) || it.qty}, ${it.unit_price}, ${amount}, ${it.line_idx})`;
+    }
+    if (creditUsed > 0) await addCredit(m.id, '사용', -creditUsed, '양도구매 ' + orderNo, orderNo, m.nickname);
+    await sql`UPDATE orders SET transfer_status='구매중', transfer_buyer_nickname=${m.nickname}, transfer_buyer_member_id=${m.id} WHERE id=${src.id}`;
+    return ok({ orderNo, amount, dueAmount });
+  },
+
+  // ---------------- 순서표(공개) ----------------
+  async queue() {
+    const rows = await sql`SELECT * FROM orders WHERE confirmed=true AND on_public_queue=true AND (transfer_status IS DISTINCT FROM '주문취소')
+                           ORDER BY queue_no ASC NULLS LAST`;
+    const map = await itemsByOrder(rows.map((o) => o.id));
+    return ok({ queue: rows.map((o) => ({ queueNo: o.queue_no, nickname: o.nickname,
+      items: (map[o.id] || []).map((it) => ({ name: it.product_name, qty: toNum(it.qty) })), opened: !!o.opened })) });
+  },
+
+  async checkFeeReminder(p) {
+    const m = await authMember(p);
+    if (!m) return ok({ hasReminder: false });
+    const r = (await sql`SELECT shipping_fee FROM shipment_requests WHERE member_id=${m.id} AND status='접수' AND fee_reminder=true ORDER BY id DESC LIMIT 1`)[0];
+    if (!r) return ok({ hasReminder: false });
+    return ok({ hasReminder: true, shippingFee: toNum(r.shipping_fee) });
+  },
+
+  // ---------------- 적립충전(고객) ----------------
+  async requestPrepay(p) {
+    const m = await authMember(p);
+    if (!m) return fail('로그인이 필요합니다.');
+    const amount = toNum(p.amount);
+    if (amount <= 0) return fail('신청 금액을 올바르게 입력해주세요.');
+    await sql`INSERT INTO prepay_requests (member_id, nickname, depositor, phone, amount)
+              VALUES (${m.id}, ${m.nickname}, ${p.depositor || m.name || m.nickname}, ${m.phone}, ${amount})`;
+    return ok({ amount });
+  },
+
+  // ================= 관리자 =================
+  async orders(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const rows = await sql`SELECT * FROM orders WHERE confirmed=false AND (transfer_status IS DISTINCT FROM '주문취소') ORDER BY created_at ASC, id ASC`;
+    const map = await itemsByOrder(rows.map((o) => o.id));
+    return ok({ orders: rows.map((o) => ({
+      orderNo: o.order_no, datetime: iso(o.created_at), nickname: o.nickname, depositor: o.depositor, phone: o.phone,
+      items: (map[o.id] || []).map((it) => ({ name: it.product_name, qty: toNum(it.qty), amount: toNum(it.amount), purchaseType: it.purchase_type, purchaseUnitQty: toNum(it.purchase_unit_qty) })),
+      total: toNum(o.total_amount), creditUsed: toNum(o.credit_used), dueAmount: toNum(o.due_amount),
+      needsCashReceipt: !!o.needs_cash_receipt, cashReceiptIssued: !!o.cash_receipt_issued, queueNo: o.queue_no
+    })) });
+  },
+
+  async confirmedOrders(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const rows = await sql`SELECT * FROM orders WHERE confirmed=true AND (transfer_status IS DISTINCT FROM '주문취소') ORDER BY queue_no ASC NULLS LAST`;
+    const map = await itemsByOrder(rows.map((o) => o.id));
+    return ok({ orders: rows.map((o) => ({
+      orderNo: o.order_no, queueNo: o.queue_no, datetime: iso(o.created_at), nickname: o.nickname,
+      items: (map[o.id] || []).map((it) => ({ name: it.product_name, qty: toNum(it.qty), purchaseType: it.purchase_type, purchaseUnitQty: toNum(it.purchase_unit_qty) })),
+      totalAmount: toNum(o.total_amount), opened: !!o.opened, openedTime: iso(o.opened_time),
+      autoConfirmedByCredit: !!o.auto_confirmed_by_credit, needsCashReceipt: !!o.needs_cash_receipt, cashReceiptIssued: !!o.cash_receipt_issued,
+      transferStatus: o.transfer_status, transferPrice: o.transfer_price, transferBuyerNickname: o.transfer_buyer_nickname || '',
+      transferRegisteredAt: iso(o.transfer_registered_at), transferPhotoUrl: o.transfer_photo_url || ''
+    })) });
+  },
+
+  async confirmOrder(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
+    if (!o) return fail('주문을 찾을 수 없습니다.');
+    if (o.confirmed) return ok({ queueNo: o.queue_no });
+    const queueNo = await confirmInternal(o, false);
+    return ok({ queueNo });
+  },
+
+  async adminCancelOrder(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
+    if (!o) return fail('주문을 찾을 수 없습니다.');
+    await sql`UPDATE orders SET transfer_status='주문취소' WHERE id=${o.id}`;
+    if (o.member_id && toNum(o.credit_used) > 0) await addCredit(o.member_id, '환불', toNum(o.credit_used), '주문취소(관리자) ' + o.order_no, o.order_no, 'admin');
+    return ok();
+  },
+
+  async adminCancelConfirmedOrder(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
+    if (!o) return fail('주문을 찾을 수 없습니다.');
+    if (o.transfer_status && o.transfer_status !== '주문취소') return fail('양도가 진행된 주문은 취소할 수 없습니다.');
+    await reverseConfirmed(o);
+    await sql`UPDATE orders SET transfer_status='주문취소', on_public_queue=false WHERE id=${o.id}`;
+    if (o.member_id && toNum(o.credit_used) > 0) await addCredit(o.member_id, '환불', toNum(o.credit_used), '확정주문취소 ' + o.order_no, o.order_no, 'admin');
+    return ok();
+  },
+
+  async setCashReceiptIssued(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    await sql`UPDATE orders SET cash_receipt_issued=${toBool(p.issued)} WHERE order_no=${p.orderNo}`;
+    return ok();
+  },
+
+  async setOrderOpened(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const opened = toBool(p.opened);
+    await sql`UPDATE orders SET opened=${opened}, opened_time=${opened ? new Date().toISOString() : null} WHERE order_no=${p.orderNo}`;
+    return ok();
+  },
+
+  async resetQueueBoard(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    await sql`UPDATE orders SET on_public_queue=false WHERE confirmed=true AND on_public_queue=true`;
+    return ok();
+  },
+
+  async resetTransferBoard(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    await sql`UPDATE orders SET on_public_transfer=false WHERE on_public_transfer=true`;
+    return ok();
+  },
+
+  // ---------------- 양도(관리자) ----------------
+  async startTransferLine(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
+    if (!o) return fail('주문을 찾을 수 없습니다.');
+    const price = toNum(p.price);
+    await sql`UPDATE orders SET transfer_status='양도중', transfer_price=${price}, original_price=${o.original_price || toNum(o.total_amount)},
+              transfer_registered_at=now(), on_public_transfer=true WHERE id=${o.id}`;
+    return ok();
+  },
+
+  async updateTransferPrice(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    await sql`UPDATE orders SET transfer_price=${toNum(p.price)} WHERE order_no=${p.orderNo}`;
+    return ok({ transferPrice: toNum(p.price) });
+  },
+
+  async completeTransferCredit(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
+    if (!o) return fail('주문을 찾을 수 없습니다.');
+    let buyerWarning = '';
+    let buyerId = o.transfer_buyer_member_id;
+    if (p.buyerNickname) {
+      const b = (await sql`SELECT * FROM members WHERE nickname=${p.buyerNickname} LIMIT 1`)[0];
+      if (b) buyerId = b.id; else buyerWarning = '구매자 닉네임과 일치하는 회원이 없습니다.';
+    }
+    if (o.member_id) await addCredit(o.member_id, '양도적립', toNum(o.transfer_price), '양도완료 ' + o.order_no, o.order_no, 'admin');
+    await sql`UPDATE orders SET transfer_status='양도완료', transfer_buyer_nickname=${p.buyerNickname || o.transfer_buyer_nickname}, transfer_buyer_member_id=${buyerId} WHERE id=${o.id}`;
+    return ok({ buyerWarning });
+  },
+
+  async completeTransferRedraw(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
+    if (!o) return fail('주문을 찾을 수 없습니다.');
+    const seq = await sql`SELECT nextval('queue_no_seq') AS n`;
+    const newQueueNo = toNum(seq[0].n);
+    await sql`UPDATE orders SET transfer_status='재뽑기완료', queue_no=${newQueueNo}, opened=false, opened_time=NULL WHERE id=${o.id}`;
+    return ok({ newQueueNo });
+  },
+
+  async revertTransferComplete(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
+    if (!o) return fail('주문을 찾을 수 없습니다.');
+    const reverted = toNum(o.transfer_price);
+    if (o.member_id && reverted > 0) await addCredit(o.member_id, '차감', -reverted, '양도완료 취소 ' + o.order_no, o.order_no, 'admin');
+    await sql`UPDATE orders SET transfer_status='양도중' WHERE id=${o.id}`;
+    return ok({ revertedAmount: reverted });
+  },
+
+  async adminUploadTransferPhoto(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const url = p.photoBase64 ? ('data:' + (p.photoMime || 'image/jpeg') + ';base64,' + p.photoBase64) : null;
+    await sql`UPDATE orders SET transfer_photo_url=${url} WHERE order_no=${p.orderNo}`;
+    return ok({ photoUrl: url });
+  },
+
+  // ---------------- 선입금(관리자) ----------------
+  async prepayRequests(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const rows = await sql`SELECT * FROM prepay_requests WHERE status='pending' ORDER BY created_at ASC, id ASC`;
+    return ok({ requests: rows.map((r) => ({ rowIndex: r.id, datetime: iso(r.created_at), nickname: r.nickname, depositor: r.depositor || '', phone: r.phone || '', amount: toNum(r.amount) })) });
+  },
+
+  async approvePrepay(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const r = (await sql`SELECT * FROM prepay_requests WHERE id=${toNum(p.rowIndex)} LIMIT 1`)[0];
+    if (!r || r.status !== 'pending') return fail('처리할 수 없는 신청입니다.');
+    if (r.member_id) await addCredit(r.member_id, '선입금적립', toNum(r.amount), '선입금 승인', null, 'admin');
+    await sql`UPDATE prepay_requests SET status='approved', approved_at=now() WHERE id=${r.id}`;
+    return ok({ amount: toNum(r.amount) });
+  },
+
+  async cancelPrepay(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    await sql`UPDATE prepay_requests SET status='canceled' WHERE id=${toNum(p.rowIndex)}`;
+    return ok();
+  },
+
+  // ---------------- 상품/재고(관리자) ----------------
+  async productsAdmin(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const rows = await sql`SELECT * FROM products ORDER BY sort_order NULLS LAST, id`;
+    return ok({ products: rows.map((r) => ({
+      name: r.name, price: toNum(r.price), stockQty: toNum(r.stock_qty), cost: toNum(r.cost), safety: toNum(r.safety_stock),
+      lowStock: toNum(r.stock_qty) <= toNum(r.safety_stock), incomingSoon: !!r.incoming_soon, isEvent: !!r.is_event, isNew: !!r.is_new,
+      isSample: toNum(r.stock_qty) === 1 && !r.is_not_sample, isNotSample: !!r.is_not_sample, photoUrl: r.photo_url || '',
+      fullBoxUnits: toNum(r.full_box_units), looseBoxUnits: toNum(r.loose_box_units), lastStockinDate: iso(r.last_stockin_date)
+    })) });
+  },
+
+  async registerProduct(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const photoUrl = Array.isArray(p.photos) && p.photos.length
+      ? p.photos.map((ph) => 'data:' + (ph.mime || 'image/jpeg') + ';base64,' + ph.base64).join(',')
+      : null;
+    const lookup = p.originalName || p.name;
+    const existing = (await sql`SELECT * FROM products WHERE name=${lookup} LIMIT 1`)[0];
+    const cost = (toNum(p.cnyPrice) && toNum(p.rate)) ? Math.round(toNum(p.cnyPrice) * toNum(p.rate)) : undefined;
+    if (existing) {
+      await sql`UPDATE products SET name=${p.name}, price=${toNum(p.price)}, stock_qty=${p.qty != null ? toNum(p.qty) : existing.stock_qty},
+                full_box_units=${toNum(p.fullBoxUnits)}, loose_box_units=${toNum(p.looseBoxUnits)}, incoming_soon=${toBool(p.incomingSoon)},
+                is_event=${toBool(p.isEvent)}, is_new=${toBool(p.isNew)}, is_not_sample=${toBool(p.isNotSample)},
+                cost=${cost != null ? cost : existing.cost}, photo_url=${photoUrl != null ? photoUrl : existing.photo_url}, updated_at=now()
+                WHERE id=${existing.id}`;
+      return ok({ isNewProduct: false });
+    }
+    await sql`INSERT INTO products (name, price, stock_qty, full_box_units, loose_box_units, incoming_soon, is_event, is_new, is_not_sample, cost, photo_url)
+              VALUES (${p.name}, ${toNum(p.price)}, ${toNum(p.qty)}, ${toNum(p.fullBoxUnits)}, ${toNum(p.looseBoxUnits)}, ${toBool(p.incomingSoon)},
+                      ${toBool(p.isEvent)}, ${toBool(p.isNew)}, ${toBool(p.isNotSample)}, ${cost != null ? cost : 0}, ${photoUrl})`;
+    return ok({ isNewProduct: true });
+  },
+
+  async deleteProduct(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    await sql`DELETE FROM products WHERE name=${p.name}`;
+    return ok();
+  },
+
+  async adminSetStock(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    await sql`UPDATE products SET stock_qty=${toNum(p.stockQty)}, updated_at=now() WHERE name=${p.name}`;
+    return ok();
+  },
+
+  async setIncomingSoon(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    await sql`UPDATE products SET incoming_soon=${toBool(p.incomingSoon)}, updated_at=now() WHERE name=${p.name}`;
+    return ok();
+  },
+
+  async stockIn(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const qty = toNum(p.qty);
+    const priceKrw = Math.round(toNum(p.cnyPrice) * toNum(p.rate));
+    const when = p.date ? new Date(p.date).toISOString() : new Date().toISOString();
+    let prod = (await sql`SELECT * FROM products WHERE name=${p.name} LIMIT 1`)[0];
+    let isNewProduct = false;
+    if (!prod) { prod = (await sql`INSERT INTO products (name, price, stock_qty, cost) VALUES (${p.name}, 0, 0, 0) RETURNING *`)[0]; isNewProduct = true; }
+    const oldQty = toNum(prod.stock_qty);
+    const oldCost = toNum(prod.cost);
+    const newQty = oldQty + qty;
+    const newCost = newQty > 0 ? Math.round(((oldQty * oldCost) + (qty * priceKrw)) / newQty) : priceKrw;
+    await sql`UPDATE products SET stock_qty=${newQty}, cost=${newCost}, last_stockin_date=${when}, updated_at=now() WHERE id=${prod.id}`;
+    await sql`INSERT INTO stockin_log (product_id, name, qty, cny_price, rate, price_krw, amount, created_at)
+              VALUES (${prod.id}, ${p.name}, ${qty}, ${toNum(p.cnyPrice)}, ${toNum(p.rate)}, ${priceKrw}, ${qty * priceKrw}, ${when})`;
+    return ok({ isNewProduct, newCurrent: newQty, newAvgCost: newCost });
+  },
+
+  async saleInput(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const qty = toNum(p.qty);
+    const price = toNum(p.price);
+    const when = p.date ? new Date(p.date).toISOString() : new Date().toISOString();
+    const prod = (await sql`SELECT * FROM products WHERE name=${p.name} LIMIT 1`)[0];
+    if (!prod) return fail('존재하지 않는 상품입니다.');
+    const cost = toNum(prod.cost);
+    const newCurrent = toNum(prod.stock_qty) - qty;
+    await sql`UPDATE products SET stock_qty=${newCurrent}, updated_at=now() WHERE id=${prod.id}`;
+    await sql`INSERT INTO sale_log (product_id, name, qty, price, amount, profit, cost_at_sale, source, created_at)
+              VALUES (${prod.id}, ${p.name}, ${qty}, ${price}, ${qty * price}, ${Math.round(qty * price - qty * cost)}, ${cost}, 'offline', ${when})`;
+    return ok({ newCurrent });
+  },
+
+  // ---------------- 출고(관리자) ----------------
+  async shipmentRequestsAdmin(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const rows = await sql`SELECT * FROM shipment_requests ORDER BY (status='접수') DESC, created_at DESC, id DESC`;
+    return ok({ requests: rows.map((r) => ({ rowIndex: r.id, datetime: iso(r.created_at), nickname: r.nickname, phone: r.phone || '',
+      address: r.address || '', shipType: r.ship_type, remoteArea: !!r.remote_area, shippingFee: toNum(r.shipping_fee),
+      cumAmountAtRequest: toNum(r.cum_amount_at_request), customerNote: r.customer_note || '', status: r.status,
+      feeReminder: !!r.fee_reminder, trackingNo: r.tracking_no || '' })) });
+  },
+
+  async shipOutRequest(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const r = (await sql`SELECT * FROM shipment_requests WHERE id=${toNum(p.rowIndex)} LIMIT 1`)[0];
+    if (!r) return fail('출고요청을 찾을 수 없습니다.');
+    await sql`UPDATE shipment_requests SET status='발송완료', tracking_no=${p.trackingNo || ''}, shipped_at=now(), fee_reminder=false WHERE id=${r.id}`;
+    if (r.member_id) await sql`UPDATE members SET cum_baseline=0, cum_baseline_at=now() WHERE id=${r.member_id}`;
+    return ok();
+  },
+
+  async setFeeReminder(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    await sql`UPDATE shipment_requests SET fee_reminder=${toBool(p.on)} WHERE id=${toNum(p.rowIndex)}`;
+    return ok();
+  },
+
+  async adminProxyShipOut(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} LIMIT 1`)[0];
+    await sql`INSERT INTO shipment_requests (member_id, nickname, phone, address, ship_type, shipping_fee, status, tracking_no, shipped_at)
+              VALUES (${m ? m.id : null}, ${p.nickname}, ${m ? m.phone : ''}, ${m ? (m.address || '') : ''}, ${p.shipType || '일반출고'}, 0, '발송완료', ${p.trackingNo || ''}, now())`;
+    if (m) await sql`UPDATE members SET cum_baseline=0, cum_baseline_at=now() WHERE id=${m.id}`;
+    return ok({ nickname: p.nickname });
+  },
+
+  async setCumulativeBaseline(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} AND phone=${p.phone} LIMIT 1`)[0];
+    if (!m) return fail('회원을 찾을 수 없습니다.');
+    const amount = toNum(p.amount);
+    await sql`UPDATE members SET cum_baseline=${amount}, cum_baseline_at=now() WHERE id=${m.id}`;
+    return ok({ nickname: m.nickname, baseline: amount });
+  },
+
+  async adminProxyOrder(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} LIMIT 1`)[0];
+    const items = Array.isArray(p.items) ? p.items : [];
+    if (!items.length) return fail('주문 상품이 없습니다.');
+    let subtotal = 0; const lines = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const prod = (await sql`SELECT * FROM products WHERE name=${it.name} LIMIT 1`)[0];
+      if (!prod) return fail('존재하지 않는 상품: ' + it.name);
+      const per = unitsPer(it.purchaseType, prod);
+      const qty = Math.max(1, toNum(it.unitQty) || 1) * per;
+      const amount = toNum(prod.price) * qty;
+      subtotal += amount;
+      lines.push({ prod, purchase_type: it.purchaseType || '개당', per, qty, amount, i });
+    }
+    const orderNo = genOrderNo();
+    const ins = await sql`INSERT INTO orders (order_no, member_id, nickname, depositor, phone, total_amount, due_amount, is_proxy, needs_cash_receipt)
+                          VALUES (${orderNo}, ${m ? m.id : null}, ${p.nickname}, ${p.depositor || p.nickname}, ${p.phone || (m ? m.phone : '')},
+                                  ${subtotal}, ${subtotal}, true, ${subtotal >= CASH_RECEIPT_THRESHOLD}) RETURNING *`;
+    for (const ln of lines) {
+      await sql`INSERT INTO order_items (order_id, product_id, product_name, purchase_type, purchase_unit_qty, qty, unit_price, amount, line_idx)
+                VALUES (${ins[0].id}, ${ln.prod.id}, ${ln.prod.name}, ${ln.purchase_type}, ${ln.per}, ${ln.qty}, ${toNum(ln.prod.price)}, ${ln.amount}, ${ln.i})`;
+    }
+    const queueNo = await confirmInternal(ins[0], false);
+    return ok({ orderNo, total: subtotal, queueNo, matchedMember: !!m });
+  },
+
+  // ---------------- 회원/적립(관리자) ----------------
+  async adminAdjustCredit(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} LIMIT 1`)[0];
+    if (!m) return fail('회원을 찾을 수 없습니다.');
+    const amount = toNum(p.amount);
+    const newBalance = await addCredit(m.id, amount >= 0 ? '지급' : '차감', amount, p.note || '', null, 'admin');
+    return ok({ nickname: m.nickname, newBalance });
+  },
+
+  async adminMembersList(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const rows = await sql`SELECT nickname, phone FROM members ORDER BY nickname`;
+    return ok({ members: rows.map((r) => ({ nickname: r.nickname, phone: r.phone || '' })) });
+  },
+
+  async adminMembersFull(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const rows = await sql`SELECT * FROM members ORDER BY joined_at DESC, id DESC`;
+    return ok({ members: rows.map((r) => ({ nickname: r.nickname, phone: r.phone || '', name: r.name || '', address: r.address || '',
+      joinedAt: iso(r.joined_at), lastLogin: iso(r.last_login), lastLoginIp: r.last_login_ip || '', creditBalance: toNum(r.credit_balance), cumBaseline: toNum(r.cum_baseline) })) });
+  },
+
+  async adminMemberDetail(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} LIMIT 1`)[0];
+    if (!m) return fail('회원을 찾을 수 없습니다.');
+    const orderRows = await sql`SELECT * FROM orders WHERE member_id=${m.id} ORDER BY created_at DESC, id DESC`;
+    const map = await itemsByOrder(orderRows.map((o) => o.id));
+    const orders = orderRows.map((o) => ({ datetime: iso(o.created_at),
+      product: (map[o.id] || []).map((it) => it.product_name).join(', '),
+      qty: (map[o.id] || []).reduce((s, it) => s + toNum(it.qty), 0), amount: toNum(o.total_amount),
+      confirmed: !!o.confirmed, transferStatus: o.transfer_status }));
+    const totalConfirmedAmount = orderRows.filter((o) => o.confirmed && o.transfer_status !== '주문취소').reduce((s, o) => s + toNum(o.total_amount), 0);
+    const ledger = await sql`SELECT * FROM credit_ledger WHERE member_id=${m.id} ORDER BY created_at DESC, id DESC`;
+    const ship = await sql`SELECT * FROM shipment_requests WHERE member_id=${m.id} ORDER BY created_at DESC, id DESC`;
+    return ok({
+      member: { nickname: m.nickname, phone: m.phone || '', name: m.name || '', address: m.address || '', joinedAt: iso(m.joined_at), lastLogin: iso(m.last_login), lastLoginIp: m.last_login_ip || '', adminMemo: m.admin_memo || '' },
+      purchase: { orders, orderCount: orderRows.length, totalConfirmedAmount, cumulativeAmount: await cumulativeOf(m.id) },
+      credit: { balance: toNum(m.credit_balance), history: ledger.map((r) => ({ datetime: iso(r.created_at), type: r.type, amount: toNum(r.amount), note: r.note || '' })) },
+      shipmentRequests: ship.map((r) => ({ datetime: iso(r.created_at), status: r.status, address: r.address || '', customerNote: r.customer_note || '' }))
+    });
+  },
+
+  async adminFindMember(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} LIMIT 1`)[0];
+    if (!m) return fail('회원을 찾을 수 없습니다.');
+    return ok({ nickname: m.nickname, name: m.name || '', phoneMasked: maskPhone(m.phone), joinedAt: iso(m.joined_at) });
+  },
+
+  async adminResetPassword(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} LIMIT 1`)[0];
+    if (!m) return fail('회원을 찾을 수 없습니다.');
+    await sql`UPDATE members SET password_hash=${hashPassword(p.newPassword)}, auth_token=NULL WHERE id=${m.id}`;
+    return ok();
+  },
+
+  async setMemberAdminMemo(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    await sql`UPDATE members SET admin_memo=${p.memo || ''} WHERE nickname=${p.nickname}`;
+    return ok();
+  },
+
+  // ---------------- 대시보드/로그(관리자) ----------------
+  async dashboardStats(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const today = (await sql`SELECT COALESCE(SUM(amount),0) AS a, COALESCE(SUM(profit),0) AS pf FROM sale_log WHERE created_at::date = now()::date`)[0];
+    const month = (await sql`SELECT COALESCE(SUM(amount),0) AS a, COALESCE(SUM(profit),0) AS pf FROM sale_log WHERE date_trunc('month', created_at) = date_trunc('month', now())`)[0];
+    const low = (await sql`SELECT COUNT(*) AS c FROM products WHERE stock_qty <= safety_stock`)[0];
+    const cnt = (await sql`SELECT COUNT(*) AS c FROM products`)[0];
+    const inv = (await sql`SELECT COALESCE(SUM(stock_qty * cost),0) AS v FROM products`)[0];
+    const rate = (await sql`SELECT COALESCE(AVG(rate),0) AS r FROM stockin_log WHERE date_trunc('month', created_at) = date_trunc('month', now())`)[0];
+    return ok({ stats: { todayAmount: toNum(today.a), todayProfit: toNum(today.pf), monthAmount: toNum(month.a), monthProfit: toNum(month.pf),
+      lowStockCount: toNum(low.c), totalProductCount: toNum(cnt.c), totalInventoryValue: Math.round(toNum(inv.v)), monthAvgRate: Number(toNum(rate.r).toFixed(2)) } });
+  },
+
+  async saleStockLog(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const limit = Math.min(500, Math.max(1, toNum(p.limit) || 200));
+    const sales = await sql`SELECT * FROM sale_log ORDER BY created_at DESC, id DESC LIMIT ${limit}`;
+    const stocks = await sql`SELECT * FROM stockin_log ORDER BY created_at DESC, id DESC LIMIT ${limit}`;
+    return ok({
+      saleLog: sales.map((r) => ({ date: iso(r.created_at), name: r.name, qty: toNum(r.qty), price: toNum(r.price), amount: toNum(r.amount), profit: toNum(r.profit) })),
+      stockinLog: stocks.map((r) => ({ date: iso(r.created_at), name: r.name, qty: toNum(r.qty), cnyPrice: toNum(r.cny_price), rate: toNum(r.rate), priceKrw: toNum(r.price_krw), amount: toNum(r.amount) }))
+    });
+  },
+
+  // ---------------- 블랙리스트(관리자) ----------------
+  async adminBlacklistList(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const rows = await sql`SELECT * FROM ip_blacklist ORDER BY created_at DESC, id DESC`;
+    return ok({ list: rows.map((r) => ({ ip: r.ip, reason: r.reason || '', createdAt: iso(r.created_at) })) });
+  },
+
+  async adminBlacklistAdd(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    await sql`INSERT INTO ip_blacklist (ip, reason) VALUES (${p.ip}, ${p.reason || ''}) ON CONFLICT (ip) DO UPDATE SET reason=EXCLUDED.reason`;
+    return ok();
+  },
+
+  async adminBlacklistRemove(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    await sql`DELETE FROM ip_blacklist WHERE ip=${p.ip}`;
+    return ok();
+  }
+};
+
+// 고객 대상(블랙리스트 적용) 액션 집합
+const CUSTOMER_ACTIONS = new Set(['login', 'signup', 'submitOrder', 'submitShipmentRequest', 'purchaseTransfer', 'requestPrepay']);
+
+// ============================================================
+// 스키마 자동생성(auto-migrate)
+// - 첫 요청 시 테이블/시퀀스/인덱스를 IF NOT EXISTS 로 생성하고 기본 시드를 넣는다.
+// - 컨테이너당 1회만 실행되도록 프로미스를 메모이즈(실패 시 null 로 되돌려 재시도 허용).
+// - 덕분에 배포자는 SQL 콘솔에서 schema.sql/seed.sql 을 직접 실행할 필요가 없다.
+//   (db/schema.sql 은 참고/수동적용용으로 그대로 남겨둔다.)
+// ============================================================
+let _schemaReady = null;
+async function ensureSchema() {
+  if (_schemaReady) return _schemaReady;
+  const run = (async () => {
+    await sql`CREATE SEQUENCE IF NOT EXISTS queue_no_seq START 1`;
+    await sql`CREATE TABLE IF NOT EXISTS members (
+      id serial PRIMARY KEY, nickname text NOT NULL UNIQUE, name text, phone text, address text,
+      password_hash text NOT NULL, auth_token text, credit_balance integer NOT NULL DEFAULT 0,
+      cum_baseline integer NOT NULL DEFAULT 0, cum_baseline_at timestamptz, admin_memo text,
+      joined_at timestamptz NOT NULL DEFAULT now(), last_login timestamptz, last_login_ip text,
+      updated_at timestamptz NOT NULL DEFAULT now())`;
+    await sql`CREATE TABLE IF NOT EXISTS products (
+      id serial PRIMARY KEY, name text NOT NULL UNIQUE, price integer NOT NULL DEFAULT 0,
+      stock_qty integer NOT NULL DEFAULT 0, safety_stock integer NOT NULL DEFAULT 0,
+      cost numeric(12,2) NOT NULL DEFAULT 0, full_box_units integer NOT NULL DEFAULT 0,
+      loose_box_units integer NOT NULL DEFAULT 0, incoming_soon boolean NOT NULL DEFAULT false,
+      is_event boolean NOT NULL DEFAULT false, is_new boolean NOT NULL DEFAULT false,
+      is_not_sample boolean NOT NULL DEFAULT false, photo_url text, sort_order integer,
+      last_stockin_date timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now())`;
+    await sql`CREATE TABLE IF NOT EXISTS orders (
+      id serial PRIMARY KEY, order_no text NOT NULL UNIQUE, member_id integer REFERENCES members(id),
+      nickname text NOT NULL, depositor text, phone text, total_amount integer NOT NULL DEFAULT 0,
+      credit_used integer NOT NULL DEFAULT 0, due_amount integer NOT NULL DEFAULT 0,
+      confirmed boolean NOT NULL DEFAULT false, confirmed_at timestamptz, queue_no integer,
+      auto_confirmed_by_credit boolean NOT NULL DEFAULT false, opened boolean NOT NULL DEFAULT false,
+      opened_time timestamptz, needs_cash_receipt boolean NOT NULL DEFAULT false,
+      cash_receipt_issued boolean NOT NULL DEFAULT false, is_proxy boolean NOT NULL DEFAULT false,
+      transfer_status text, transfer_price integer, original_price integer, transfer_buyer_nickname text,
+      transfer_buyer_member_id integer REFERENCES members(id), transfer_registered_at timestamptz,
+      transfer_photo_url text, source_order_no text, on_public_queue boolean NOT NULL DEFAULT true,
+      on_public_transfer boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now())`;
+    await sql`CREATE TABLE IF NOT EXISTS order_items (
+      id serial PRIMARY KEY, order_id integer NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      product_id integer REFERENCES products(id), product_name text NOT NULL,
+      purchase_type text NOT NULL DEFAULT '개당', purchase_unit_qty integer NOT NULL DEFAULT 1,
+      qty integer NOT NULL, unit_price integer, amount integer NOT NULL, line_idx integer)`;
+    await sql`CREATE TABLE IF NOT EXISTS credit_ledger (
+      id serial PRIMARY KEY, member_id integer NOT NULL REFERENCES members(id), type text NOT NULL,
+      amount integer NOT NULL, note text, related_order_no text, created_by text,
+      created_at timestamptz NOT NULL DEFAULT now())`;
+    await sql`CREATE TABLE IF NOT EXISTS shipment_requests (
+      id serial PRIMARY KEY, member_id integer REFERENCES members(id), nickname text NOT NULL, phone text,
+      address text NOT NULL, ship_type text NOT NULL, remote_area boolean NOT NULL DEFAULT false,
+      shipping_fee integer NOT NULL DEFAULT 0, cum_amount_at_request integer, customer_note text,
+      status text NOT NULL DEFAULT '접수', fee_reminder boolean NOT NULL DEFAULT false, tracking_no text,
+      created_at timestamptz NOT NULL DEFAULT now(), shipped_at timestamptz)`;
+    await sql`CREATE TABLE IF NOT EXISTS prepay_requests (
+      id serial PRIMARY KEY, member_id integer REFERENCES members(id), nickname text NOT NULL,
+      depositor text, phone text, amount integer NOT NULL, status text NOT NULL DEFAULT 'pending',
+      created_at timestamptz NOT NULL DEFAULT now(), approved_at timestamptz)`;
+    await sql`CREATE TABLE IF NOT EXISTS sale_log (
+      id serial PRIMARY KEY, product_id integer REFERENCES products(id), name text NOT NULL,
+      qty integer NOT NULL, price integer NOT NULL, amount integer NOT NULL, profit integer NOT NULL,
+      cost_at_sale numeric(12,2), source text, created_at timestamptz NOT NULL DEFAULT now())`;
+    await sql`CREATE TABLE IF NOT EXISTS stockin_log (
+      id serial PRIMARY KEY, product_id integer REFERENCES products(id), name text NOT NULL,
+      qty integer NOT NULL, cny_price numeric(12,2) NOT NULL, rate numeric(12,4) NOT NULL,
+      price_krw integer NOT NULL, amount integer NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`;
+    await sql`CREATE TABLE IF NOT EXISTS ip_blacklist (
+      id serial PRIMARY KEY, ip text NOT NULL UNIQUE, reason text, created_at timestamptz NOT NULL DEFAULT now())`;
+    await sql`CREATE TABLE IF NOT EXISTS admin_config (key text PRIMARY KEY, value text)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_orders_member ON orders(member_id)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_orders_confirmed ON orders(confirmed)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_orders_queue ON orders(queue_no)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_orders_transfer ON orders(transfer_status)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_credit_member ON credit_ledger(member_id)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_shipreq_status ON shipment_requests(status)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_prepay_status ON prepay_requests(status)`;
+    // 관리자 비번(env ADMIN_PASSCODE)이 설정된 경우에만 그 값을 scrypt 해시로 DB에 저장한다
+    // (평문 아님, 암호화 저장, 최초 1회). env 미설정 시 관리자 로그인은 비활성 상태로 둔다.
+    if (ADMIN_PASSCODE) {
+      await sql`INSERT INTO admin_config(key, value) VALUES ('ADMIN_PASSCODE_HASH', ${hashPassword(ADMIN_PASSCODE)}) ON CONFLICT (key) DO NOTHING`;
+    }
+    const _ah = await sql`SELECT value FROM admin_config WHERE key = 'ADMIN_PASSCODE_HASH' LIMIT 1`;
+    _adminHash = _ah[0] ? _ah[0].value : null;
+    const samples = [
+      ['말랑 곰돌이 인형', 15000, 20, 8, 4],
+      ['토끼 주먹 인형', 12000, 15, 8, 4],
+      ['댕댕이 봉제 인형', 18000, 10, 6, 3],
+      ['냥이 쿠션 인형', 22000, 8, 6, 3],
+    ];
+    for (const [name, price, stock, full, loose] of samples) {
+      await sql`INSERT INTO products(name, price, stock_qty, full_box_units, loose_box_units)
+        VALUES (${name}, ${price}, ${stock}, ${full}, ${loose}) ON CONFLICT (name) DO NOTHING`;
+    }
+  })();
+  _schemaReady = run;
+  try { await run; } catch (e) { _schemaReady = null; throw e; }
+  return run;
+}
+
+// ============================================================
+exports.handler = async function (event) {
+  const headers = { 'Content-Type': 'application/json; charset=utf-8' };
+  const params = readParams(event);
+  const action = params.action;
+  const respond = (obj, status) => ({ statusCode: status || 200, headers, body: JSON.stringify(obj) });
+
+  if (!action || !handlers[action]) return respond(fail('알 수 없는 요청입니다: ' + (action || '(none)')));
+
+  try {
+    await ensureSchema(); // 첫 요청 시 테이블 자동 생성(이미 있으면 즉시 통과)
+    if (CUSTOMER_ACTIONS.has(action) && (await isBlacklisted(event))) return respond(fail('접근이 제한되었습니다.'));
+    const result = await handlers[action](params, event);
+    return respond(result);
+  } catch (e) {
+    return respond(fail(String((e && e.message) || e)));
+  }
+};

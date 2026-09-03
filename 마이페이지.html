@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<!-- This site is hosted on Netlify. Anyone can build and deploy a site
+     like this one for free: https://netlify.new/?utm_campaign=ai-legible&utm_source=comment&utm_medium=referral&utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d
+     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
+<meta name="hosting-provider" content="Netlify">
+<meta name="netlify-deploy" content="https://netlify.new/?utm_campaign=ai-legible&amp;utm_source=meta&amp;utm_medium=referral&amp;utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>토이타운 - 마이페이지</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+<h1>🪆 토이타운</h1>
+<p>마이페이지 - 적립금 조회 및 구매내역 확인</p>
+</header>
+<div id="sessionBarWrap"></div>
+<nav class="tabs">
+<a href="주문하기.html">주문하기</a>
+<a href="순서표.html">순서표</a>
+<a href="양도.html">양도</a>
+<a href="적립충전.html">적립충전</a>
+<a href="관리자.html">관리자</a>
+</nav>
+
+<div class="wrap">
+<div id="configWarning" class="msg error" style="display:none;">
+⚠ API_URL이 아직 설정되지 않았습니다. config.js 파일을 열어 API_URL 값을 웹 앱 배포 URL로 바꿔주세요.
+</div>
+
+<div class="card">
+<h2>내 적립금</h2>
+<div id="creditBalanceArea" class="loading">불러오는 중...</div>
+<a href="적립충전.html"><button class="small" style="margin-top:8px;">적립금 충전 신청하기</button></a>
+<button class="small" id="toggleHistoryBtn" style="margin-top:8px; margin-left:6px;">적립금 히스토리 보기</button>
+<div id="creditHistoryArea" style="display:none; margin-top:10px;"></div>
+</div>
+
+<div class="card">
+<h2>구매 내역</h2>
+<div id="myOrdersList" class="loading">불러오는 중...</div>
+</div>
+
+<div class="card" id="shipmentCard">
+<h2>🚚 출고요청 (무료배송 안내)</h2>
+<div id="cumulativeArea" class="loading">불러오는 중...</div>
+<div id="shipmentFormArea"></div>
+<div id="shipmentHistoryArea" style="margin-top:14px;"></div>
+</div>
+
+<div class="card">
+<h2>내 정보 수정</h2>
+<label for="profileNickname">유튜브 닉네임 (변경 불가)</label>
+<input type="text" id="profileNickname" disabled>
+<label for="profilePhone">연락처</label>
+<input type="tel" id="profilePhone" placeholder="010-0000-0000">
+<label for="profileName">이름</label>
+<input type="text" id="profileName" placeholder="실명">
+<label for="profileAddress">배송받을 주소</label>
+<input type="text" id="profileAddress" placeholder="양도/재뽑기 등 배송 시 사용될 주소">
+<label for="profileNewPassword">새 비밀번호 (변경 시에만 입력, 4자 이상)</label>
+<input type="password" id="profileNewPassword" placeholder="비워두면 비밀번호는 변경되지 않습니다">
+<label for="profileNewPassword2">새 비밀번호 확인</label>
+<input type="password" id="profileNewPassword2" placeholder="비밀번호 다시 입력">
+<button class="primary" id="profileSaveBtn">정보 저장하기</button>
+<div id="profileMsg"></div>
+</div>
+</div>
+
+<script src="config.js"></script>
+<script>
+if (requireLogin()) { /* login.html로 이동됨 */ }
+var session = getSession();
+renderSessionBar(document.getElementById("sessionBarWrap"));
+
+if (!isConfigured()) {
+document.getElementById("configWarning").style.display = "block";
+}
+
+function escapeHtml(s) {
+return String(s).replace(/[&<>"']/g, function (c) {
+return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+});
+}
+
+/** 이미지 파일을 캔버스로 리사이즈/압축해서 base64(JPEG)로 변환한다. (모바일 업로드 용량 절감) */
+function compressImageFile(file, maxDimension, quality) {
+return new Promise(function (resolve, reject) {
+var reader = new FileReader();
+reader.onerror = function () { reject(new Error("파일을 읽지 못했습니다.")); };
+reader.onload = function () {
+var img = new Image();
+img.onerror = function () { reject(new Error("이미지를 불러오지 못했습니다.")); };
+img.onload = function () {
+var w = img.width, h = img.height;
+if (w > maxDimension || h > maxDimension) {
+if (w > h) { h = Math.round(h * (maxDimension / w)); w = maxDimension; }
+else { w = Math.round(w * (maxDimension / h)); h = maxDimension; }
+}
+var canvas = document.createElement("canvas");
+canvas.width = w; canvas.height = h;
+canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+var dataUrl = canvas.toDataURL("image/jpeg", quality);
+resolve({ base64: dataUrl.split(",")[1], mime: "image/jpeg" });
+};
+img.src = reader.result;
+};
+reader.readAsDataURL(file);
+});
+}
+
+async function loadCreditBalance() {
+var area = document.getElementById("creditBalanceArea");
+try {
+var res = await apiGetAuth("creditBalance");
+if (!res.ok) throw new Error(res.error || "조회 실패");
+area.innerHTML = '<div class="credit-balance" style="font-size:20px;">' + formatKRW(res.balance) + '</div>';
+} catch (err) {
+area.innerHTML = '<div class="msg error">조회하지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+
+function statusLabel(o) {
+if (o.transferStatus === "주문취소") return '<span class="transfer-tag" style="background:#B00020;">주문취소</span>';
+if (o.transferStatus === "양도중") return '<span class="transfer-tag">양도중</span>';
+if (o.transferStatus === "양도완료") return '<span class="transfer-tag" style="background:#999;">양도완료</span>';
+if (o.transferStatus === "재뽑기완료") return '<span class="transfer-tag" style="background:#999;">재뽑기완료</span>';
+if (!o.confirmed) return '<span class="opened-tag">입금대기</span>';
+if (o.opened) return '<span class="opened-tag">개봉완료</span>';
+return '<span class="transfer-tag" style="background:#2E7D32;">순번 ' + escapeHtml(String(o.queueNo)) + '번</span>';
+}
+
+async function loadMyOrders() {
+var el = document.getElementById("myOrdersList");
+try {
+var res = await apiGetAuth("myOrders");
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+var orders = res.orders || [];
+if (!orders.length) {
+el.innerHTML = '<div class="empty">아직 주문 내역이 없습니다.</div>';
+return;
+}
+el.innerHTML = "";
+orders.forEach(function (o) {
+var itemsText = o.items.map(function (it) { return it.name + " x" + it.qty; }).join(", ");
+var dt = o.datetime ? new Date(o.datetime).toLocaleString("ko-KR") : "";
+var card = document.createElement("div");
+card.className = "order-card";
+var canCancel = !o.confirmed && o.transferStatus !== "주문취소";
+var isTransferring = o.transferStatus === "양도중";
+var transferManageHtml = "";
+if (isTransferring) {
+transferManageHtml =
+'<div class="my-transfer-manage">' +
+'<div class="my-transfer-photo-row">' +
+(o.transferPhotoUrl
+? '<img class="my-transfer-photo-preview" src="' + escapeHtml(o.transferPhotoUrl) + '">'
+: '<span class="my-transfer-photo-empty">사진 미등록</span>') +
+'<input type="file" class="my-transfer-photo-input" accept="image/*" style="display:none;">' +
+'<button type="button" class="small my-transfer-photo-btn">' + (o.transferPhotoUrl ? "사진 변경" : "사진 첨부") + '</button>' +
+'</div>' +
+'<div class="transfer-price-edit">' +
+'<span>양도가</span>' +
+'<input type="number" class="my-transfer-price-input" value="' + (o.transferPrice || 0) + '" min="0">' +
+'<button type="button" class="small my-transfer-price-btn">가격수정</button>' +
+'</div>' +
+'</div>';
+}
+card.innerHTML =
+'<div class="head"><span>' + dt + '</span>' + statusLabel(o) + '</div>' +
+'<div class="items"><div>' + escapeHtml(itemsText) + '</div></div>' +
+'<div class="total">합계 ' + formatKRW(o.total) + (o.creditUsed > 0 ? ' (적립금 ' + formatKRW(o.creditUsed) + ' 사용)' : '') + '</div>' +
+(canCancel ? '<button type="button" class="ghost my-cancel-btn" style="margin-top:8px;">주문취소</button>' : '') +
+transferManageHtml +
+'<div class="msg-area"></div>';
+
+if (isTransferring) {
+var photoInput = card.querySelector(".my-transfer-photo-input");
+var photoBtn = card.querySelector(".my-transfer-photo-btn");
+photoBtn.onclick = function () { photoInput.click(); };
+photoInput.onchange = async function (e) {
+var file = e.target.files[0];
+if (!file) return;
+var msgArea = card.querySelector(".msg-area");
+photoBtn.disabled = true;
+photoBtn.textContent = "업로드 중...";
+try {
+var compressed = await compressImageFile(file, 1000, 0.75);
+var res = await apiPostAuth({
+action: "uploadTransferPhoto",
+orderNo: o.orderNo,
+photoBase64: compressed.base64,
+photoMime: compressed.mime
+});
+if (!res.ok) {
+msgArea.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "사진 업로드에 실패했습니다.") + '</div>';
+photoBtn.disabled = false;
+photoBtn.textContent = o.transferPhotoUrl ? "사진 변경" : "사진 첨부";
+return;
+}
+o.transferPhotoUrl = res.photoUrl;
+msgArea.innerHTML = '<div class="msg success">✅ 사진이 등록되었습니다.</div>';
+var photoRow = card.querySelector(".my-transfer-photo-row");
+photoRow.innerHTML =
+'<img class="my-transfer-photo-preview" src="' + escapeHtml(o.transferPhotoUrl) + '">' +
+'<input type="file" class="my-transfer-photo-input" accept="image/*" style="display:none;">' +
+'<button type="button" class="small my-transfer-photo-btn">사진 변경</button>';
+var newInput = photoRow.querySelector(".my-transfer-photo-input");
+var newBtn = photoRow.querySelector(".my-transfer-photo-btn");
+newBtn.onclick = function () { newInput.click(); };
+newInput.onchange = photoInput.onchange;
+} catch (err) {
+msgArea.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+photoBtn.disabled = false;
+photoBtn.textContent = o.transferPhotoUrl ? "사진 변경" : "사진 첨부";
+}
+};
+
+var priceBtn = card.querySelector(".my-transfer-price-btn");
+priceBtn.onclick = async function () {
+var priceInput = card.querySelector(".my-transfer-price-input");
+var newPrice = Number(priceInput.value);
+var msgArea = card.querySelector(".msg-area");
+if (!newPrice || newPrice <= 0) {
+msgArea.innerHTML = '<div class="msg error">가격을 올바르게 입력해주세요.</div>';
+return;
+}
+priceBtn.disabled = true;
+priceBtn.textContent = "처리 중...";
+try {
+var res = await apiPostAuth({ action: "updateMyTransferPrice", orderNo: o.orderNo, price: newPrice });
+if (!res.ok) {
+msgArea.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "가격 수정에 실패했습니다.") + '</div>';
+} else {
+msgArea.innerHTML = '<div class="msg success">✅ 양도가가 ' + formatKRW(res.transferPrice) + '(으)로 수정되었습니다.</div>';
+}
+} catch (err) {
+msgArea.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+priceBtn.disabled = false;
+priceBtn.textContent = "가격수정";
+}
+};
+}
+
+var myCancelBtn = card.querySelector(".my-cancel-btn");
+if (myCancelBtn) {
+myCancelBtn.onclick = async function () {
+if (!myCancelBtn.classList.contains("confirming")) {
+myCancelBtn.classList.add("confirming");
+myCancelBtn.textContent = "정말 취소? (다시 클릭)";
+setTimeout(function () {
+if (myCancelBtn.classList.contains("confirming")) {
+myCancelBtn.classList.remove("confirming");
+myCancelBtn.textContent = "주문취소";
+}
+}, 4000);
+return;
+}
+myCancelBtn.classList.remove("confirming");
+myCancelBtn.disabled = true;
+myCancelBtn.textContent = "처리 중...";
+try {
+var res = await apiPostAuth({ action: "cancelMyOrder", orderNo: o.orderNo });
+if (!res.ok) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "취소 실패") + '</div>';
+myCancelBtn.disabled = false;
+myCancelBtn.textContent = "주문취소";
+return;
+}
+card.querySelector(".msg-area").innerHTML = '<div class="msg success">✅ 주문이 취소되었습니다.</div>';
+myCancelBtn.style.display = "none";
+} catch (err) {
+card.querySelector(".msg-area").innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+myCancelBtn.disabled = false;
+myCancelBtn.textContent = "주문취소";
+}
+};
+}
+
+el.appendChild(card);
+});
+} catch (err) {
+el.innerHTML = '<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+
+// ==================== 출고요청 (누적 무료배송 + 송장조회) ====================
+var FREE_SHIPPING_THRESHOLD = 100000;
+var BASE_SHIPPING_FEE = 4000;
+var REMOTE_AREA_FEE = 4000;
+
+async function loadCumulativeAndShipment() {
+var cumArea = document.getElementById("cumulativeArea");
+var formArea = document.getElementById("shipmentFormArea");
+var historyArea = document.getElementById("shipmentHistoryArea");
+try {
+var cum = await apiPostAuth({ action: "myCumulativePurchase" });
+if (!cum.ok) throw new Error(cum.error || "조회 실패");
+var remaining = cum.remainingForFreeShipping || 0;
+cumArea.innerHTML =
+'<div style="font-size:14px;">누적 구매금액 <b>' + formatKRW(cum.amount) + '</b></div>' +
+(cum.qualifiesFreeShipping
+? '<div class="msg success" style="margin-top:6px;">🎉 무료배송 대상입니다!</div>'
+: '<div style="font-size:12px; color:#888; margin-top:4px;">무료배송까지 ' + formatKRW(remaining) + ' 남았습니다. (' + formatKRW(FREE_SHIPPING_THRESHOLD) + ' 이상 시 무료배송)</div>');
+
+var myReqs = await apiPostAuth({ action: "myShipmentRequests" });
+if (!myReqs.ok) throw new Error(myReqs.error || "조회 실패");
+var requests = myReqs.requests || [];
+var hasPending = requests.some(function (r) { return r.status === "접수"; });
+
+if (hasPending) {
+formArea.innerHTML = '<div class="msg info" style="margin-top:10px;">이미 접수된 출고요청이 처리 중입니다. 처리 완료 후 다시 요청하실 수 있습니다.</div>';
+} else {
+renderShipmentForm(formArea, cum);
+}
+
+historyArea.innerHTML = "";
+if (requests.length) {
+var title = document.createElement("div");
+title.style.cssText = "font-size:13px; font-weight:bold; color:#888; margin-bottom:6px;";
+title.textContent = "출고요청 내역";
+historyArea.appendChild(title);
+requests.forEach(function (r) {
+var dt = r.datetime ? new Date(r.datetime).toLocaleString("ko-KR") : "";
+var row = document.createElement("div");
+row.className = "order-card";
+row.innerHTML =
+'<div class="head"><span>' + escapeHtml(dt) + '</span>' +
+(r.status === "발송완료"
+? '<span class="transfer-tag" style="background:#2E7D32;">발송완료</span>'
+: '<span class="opened-tag">접수(배송준비중)</span>') +
+'</div>' +
+'<div class="items"><div>' + escapeHtml(r.shipType || "") + (r.remoteArea ? " · 도서산간" : "") + ' · 배송비 ' + formatKRW(r.shippingFee) + '</div>' +
+'<div>' + escapeHtml(r.address || "") + '</div>' +
+(r.customerNote ? '<div style="color:#888; font-size:12px; margin-top:2px;">📝 남긴 메모: ' + escapeHtml(r.customerNote) + '</div>' : '') +
+'</div>' +
+(r.status === "발송완료"
+? '<div class="total">📦 송장번호: ' + escapeHtml(r.trackingNo || "") + '</div>'
+: '<div class="total" style="color:#888;">배송준비중입니다.</div>');
+historyArea.appendChild(row);
+});
+}
+} catch (err) {
+cumArea.innerHTML = '<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+
+function renderShipmentForm(formArea, cum) {
+formArea.innerHTML =
+'<div style="margin-top:12px;">' +
+'<label for="shipAddress">배송지</label>' +
+'<input type="text" id="shipAddress" placeholder="배송받을 주소">' +
+'<label for="shipType">출고 방식</label>' +
+'<select id="shipType">' +
+'<option value="일반출고">일반출고 (양도중인 상품 제외)</option>' +
+'<option value="일괄출고">일괄출고 (양도중인 상품 포함)</option>' +
+'</select>' +
+'<div style="margin-top:8px; display:flex; align-items:center; gap:6px;">' +
+'<input type="checkbox" id="shipRemoteArea" style="width:auto;">' +
+'<label for="shipRemoteArea" style="margin:0; font-weight:normal;">도서산간 지역입니다 (+' + formatKRW(REMOTE_AREA_FEE) + ')</label>' +
+'</div>' +
+'<label for="shipMemo" style="margin-top:10px;">전달사항 (선택)</label>' +
+'<textarea id="shipMemo" rows="2" maxlength="500" placeholder="예: 부재 시 경비실에 맡겨주세요"></textarea>' +
+'<div id="shipFeeEstimate" style="font-size:13px; color:#888; margin-top:8px;"></div>' +
+'<button class="primary" id="shipSubmitBtn" style="margin-top:10px;">출고요청 접수하기</button>' +
+'<div id="shipMsg"></div>' +
+'</div>';
+
+loadProfileAddressIntoShipForm();
+
+function updateFeeEstimate() {
+var remoteChecked = document.getElementById("shipRemoteArea").checked;
+var fee = (cum.qualifiesFreeShipping ? 0 : BASE_SHIPPING_FEE) + (remoteChecked ? REMOTE_AREA_FEE : 0);
+document.getElementById("shipFeeEstimate").textContent = "예상 배송비: " + formatKRW(fee);
+}
+document.getElementById("shipRemoteArea").onchange = updateFeeEstimate;
+updateFeeEstimate();
+
+document.getElementById("shipSubmitBtn").onclick = function () {
+var address = document.getElementById("shipAddress").value.trim();
+var shipType = document.getElementById("shipType").value;
+var remoteArea = document.getElementById("shipRemoteArea").checked;
+var memo = document.getElementById("shipMemo").value.trim();
+var msgEl = document.getElementById("shipMsg");
+if (!address) { msgEl.innerHTML = '<div class="msg error">배송지를 입력해주세요.</div>'; return; }
+if (!cum.qualifiesFreeShipping) {
+showShippingFeeConfirm(function () {
+doSubmitShipment(address, shipType, remoteArea, memo, msgEl);
+});
+} else {
+doSubmitShipment(address, shipType, remoteArea, memo, msgEl);
+}
+};
+}
+
+/** 누적실적 10만원 미만인 상태에서 출고요청 시, 추가배송비 4,000원 입금 안내 확인 팝업.
+ * onConfirm은 "확인하고 접수" 클릭 시에만 호출된다 (취소 시 아무 동작 없음). */
+function showShippingFeeConfirm(onConfirm) {
+var overlay = document.createElement("div");
+overlay.className = "confirm-modal-overlay";
+overlay.innerHTML =
+'<div class="confirm-modal-box">' +
+'<h3>⚠ 추가 배송비 안내</h3>' +
+'<p>누적 구매실적이 ' + formatKRW(FREE_SHIPPING_THRESHOLD) + ' 미만이라 무료배송 대상이 아닙니다.\n출고요청 시 추가배송비 ' + formatKRW(BASE_SHIPPING_FEE) + '을 함께 입금해주셔야 합니다.\n\n계속 진행하시겠습니까?</p>' +
+'<div class="confirm-modal-actions">' +
+'<button class="cancel-btn" id="shipFeeConfirmCancel">취소</button>' +
+'<button class="ok-btn" id="shipFeeConfirmOk">확인하고 접수</button>' +
+'</div></div>';
+document.body.appendChild(overlay);
+function close() { document.body.removeChild(overlay); }
+document.getElementById("shipFeeConfirmCancel").onclick = close;
+overlay.onclick = function (e) { if (e.target === overlay) close(); };
+document.getElementById("shipFeeConfirmOk").onclick = function () {
+close();
+onConfirm();
+};
+}
+
+async function doSubmitShipment(address, shipType, remoteArea, memo, msgEl) {
+var btn = document.getElementById("shipSubmitBtn");
+btn.disabled = true;
+btn.textContent = "접수 중...";
+try {
+var res = await apiPostAuth({ action: "submitShipmentRequest", address: address, shipType: shipType, remoteArea: remoteArea, customerNote: memo });
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "접수에 실패했습니다.") + '</div>';
+btn.disabled = false;
+btn.textContent = "출고요청 접수하기";
+return;
+}
+msgEl.innerHTML = '<div class="msg success">✅ 출고요청이 접수되었습니다. (배송비 ' + formatKRW(res.shippingFee) + ')</div>';
+loadCumulativeAndShipment();
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+btn.disabled = false;
+btn.textContent = "출고요청 접수하기";
+}
+}
+
+async function loadProfileAddressIntoShipForm() {
+try {
+var res = await apiGetAuth("myProfile");
+var el = document.getElementById("shipAddress");
+if (res.ok && res.address && el) el.value = res.address;
+} catch (err) { /* 무시 */ }
+}
+
+// ==================== 적립금 히스토리 ====================
+var historyLoaded = false;
+document.getElementById("toggleHistoryBtn").onclick = async function () {
+var area = document.getElementById("creditHistoryArea");
+var btn = document.getElementById("toggleHistoryBtn");
+var showing = area.style.display !== "none";
+if (showing) {
+area.style.display = "none";
+btn.textContent = "적립금 히스토리 보기";
+return;
+}
+area.style.display = "block";
+btn.textContent = "적립금 히스토리 닫기";
+if (historyLoaded) return;
+area.innerHTML = '<div class="loading">불러오는 중...</div>';
+try {
+var res = await apiGetAuth("creditHistory");
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+var history = res.history || [];
+if (!history.length) {
+area.innerHTML = '<div class="empty">적립금 내역이 없습니다.</div>';
+} else {
+area.innerHTML = "";
+history.forEach(function (h) {
+var dt = h.datetime ? new Date(h.datetime).toLocaleString("ko-KR") : "";
+var isPlus = h.type === "적립";
+var row = document.createElement("div");
+row.className = "credit-history-item";
+row.innerHTML =
+'<div>' +
+'<div>' + escapeHtml(h.type || "") + (h.orderNo ? ' · 주문번호 ' + escapeHtml(String(h.orderNo)) : '') + '</div>' +
+'<div class="ch-note">' + escapeHtml(dt) + (h.note ? ' · ' + escapeHtml(h.note) : '') + '</div>' +
+'</div>' +
+'<div class="ch-amount ' + (isPlus ? "plus" : "minus") + '">' + (isPlus ? "+" : "-") + formatKRW(h.amount) + '</div>';
+area.appendChild(row);
+});
+}
+historyLoaded = true;
+} catch (err) {
+area.innerHTML = '<div class="msg error">불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+};
+
+// ==================== 내 정보 수정 ====================
+attachPhoneAutoFormat(document.getElementById("profilePhone"));
+
+async function loadProfile() {
+try {
+var res = await apiGetAuth("myProfile");
+if (!res.ok) throw new Error(res.error || "불러오기 실패");
+document.getElementById("profileNickname").value = res.nickname || "";
+document.getElementById("profilePhone").value = res.phone || "";
+document.getElementById("profileName").value = res.name || "";
+document.getElementById("profileAddress").value = res.address || "";
+} catch (err) {
+document.getElementById("profileMsg").innerHTML =
+'<div class="msg error">내 정보를 불러오지 못했습니다: ' + escapeHtml(String(err.message || err)) + '</div>';
+}
+}
+
+document.getElementById("profileSaveBtn").onclick = async function () {
+var phone = document.getElementById("profilePhone").value.trim();
+var name = document.getElementById("profileName").value.trim();
+var address = document.getElementById("profileAddress").value.trim();
+var newPassword = document.getElementById("profileNewPassword").value;
+var newPassword2 = document.getElementById("profileNewPassword2").value;
+var msgEl = document.getElementById("profileMsg");
+
+if (!phone || !name || !address) {
+msgEl.innerHTML = '<div class="msg error">연락처/이름/주소를 모두 입력해주세요.</div>';
+return;
+}
+if (newPassword && newPassword.length < 4) {
+msgEl.innerHTML = '<div class="msg error">새 비밀번호는 4자 이상이어야 합니다.</div>';
+return;
+}
+if (newPassword !== newPassword2) {
+msgEl.innerHTML = '<div class="msg error">새 비밀번호 확인이 일치하지 않습니다.</div>';
+return;
+}
+
+var btn = document.getElementById("profileSaveBtn");
+btn.disabled = true;
+btn.textContent = "저장 중...";
+msgEl.innerHTML = "";
+try {
+// 주의: apiPostAuth는 세션에 저장된 기존 phone 값으로 phone 필드를 덮어쓰기 때문에
+// 연락처(phone) 변경 요청에는 사용할 수 없다. 세션 인증정보를 직접 실어 apiPost를 호출한다.
+var s = getSession();
+var res = await apiPost({
+action: "updateProfile",
+nickname: s.nickname,
+authToken: s.authToken,
+phone: phone,
+name: name,
+address: address,
+newPassword: newPassword
+});
+if (!res.ok) {
+msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "저장에 실패했습니다.") + '</div>';
+btn.disabled = false;
+btn.textContent = "정보 저장하기";
+return;
+}
+setSession(res.nickname, res.phone, res.authToken, res.name);
+document.getElementById("profileNewPassword").value = "";
+document.getElementById("profileNewPassword2").value = "";
+msgEl.innerHTML = '<div class="msg success">✅ 정보가 저장되었습니다.</div>';
+} catch (err) {
+msgEl.innerHTML = '<div class="msg error">네트워크 오류: ' + escapeHtml(String(err.message || err)) + '</div>';
+} finally {
+btn.disabled = false;
+btn.textContent = "정보 저장하기";
+}
+};
+
+loadCreditBalance();
+loadMyOrders();
+loadProfile();
+loadCumulativeAndShipment();
+</script>
+</body>
+</html>
