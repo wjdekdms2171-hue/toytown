@@ -32,7 +32,7 @@
 
 <div class="card">
 <div style="display:flex; align-items:center; justify-content:space-between; margin:0 0 8px;">
-<h3 style="font-size:14px; color:#FF6B94; margin:0;">양도 리스트</h3>
+<h3 style="font-size:14px; color:#8E6FD8; margin:0;">양도 리스트</h3>
 <button type="button" id="manualRefreshBtn" class="small ghost">🔄 새로고침</button>
 </div>
 <input type="text" id="transferSearchInput" placeholder="🔍 닉네임/상품명 검색" style="margin-bottom:10px;">
@@ -221,7 +221,7 @@ qtyRowHtml +
 '<label style="margin:8px 0 4px;">입금자명</label>' +
 '<input type="text" class="buy-depositor" placeholder="입금자명을 입력해주세요">' +
 creditHtml +
-'<div class="buy-preview" style="text-align:center; font-size:13px; color:#C2185B; margin-top:8px;"></div>' +
+'<div class="buy-preview" style="text-align:center; font-size:13px; color:#5E3AAE; margin-top:8px;"></div>' +
 '<div class="btn-row">' +
 '<button type="button" class="small buy-confirm-btn">주문 확정</button>' +
 '<button type="button" class="small ghost buy-cancel-btn">취소</button>' +
@@ -287,7 +287,7 @@ confirmBtn.textContent = "주문 확정";
 function renderBuySuccess(row, res) {
 var due = res.dueAmount !== null ? res.dueAmount : res.amount;
 var bodyHtml = '<div class="my-transfer-manage">' +
-'<div style="text-align:center; font-weight:bold; color:#C2185B;">✅ 주문이 접수되었습니다!</div>' +
+'<div style="text-align:center; font-weight:bold; color:#5E3AAE;">✅ 주문이 접수되었습니다!</div>' +
 '<div style="text-align:center; font-size:12px; color:#888; margin-top:4px;">주문번호: ' + escapeHtml(res.orderNo) + '</div>';
 if (due > 0) {
 bodyHtml += '<div style="text-align:center; margin-top:6px;">입금할 금액: <b>' + formatKRW(due) + '</b></div>' + renderBankInfo();
