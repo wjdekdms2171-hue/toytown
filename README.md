@@ -1,65 +1,54 @@
 # 토이타운 (Toytown)
 
-인형 주문 사이트. **정적 프론트엔드 + Netlify Functions(서버리스 백엔드) + Neon Postgres(Netlify DB)** 구성으로,
+인형 주문 사이트. **정적 프론트엔드 + Vercel Serverless Function(백엔드) + Neon Postgres** 구성으로,
 프론트와 API가 같은 도메인에서 돌아가 CORS가 없습니다.
 
 - 프론트엔드: 루트의 `*.html`, `style.css`, `config.js` (정적)
-- 백엔드: `netlify/functions/api.js` (단일 함수가 `?action=` 로 라우팅)
-- DB: PostgreSQL — `db/schema.sql`(스키마) + `db/seed.sql`(초기 데이터)
+- 백엔드: `api/index.js` (단일 함수가 `?action=` 로 라우팅 → `/api`)
+- DB: PostgreSQL — 테이블은 첫 요청 시 **자동 생성**(`api/index.js` 의 `ensureSchema`). `db/schema.sql`·`db/seed.sql` 은 참고/수동적용용.
 
 > 원본은 프론트=Netlify(정적), 백엔드=Cloudflare Worker + D1(SQLite)로 **분리**돼 있었는데,
-> 이 버전은 **Netlify 한 곳(Functions + Neon Postgres)** 으로 통합했습니다.
+> 이 버전은 **Vercel 한 곳(Serverless Function + Neon Postgres)** 으로 통합했습니다.
 
 ---
 
-## 배포 순서 (Netlify)
+## 배포 순서 (Vercel)
 
 ### 1) 저장소 올리기
 이 폴더를 GitHub 저장소로 push 합니다. (`node_modules` 등은 `.gitignore` 처리됨)
 
-### 2) Netlify 사이트 생성
-Netlify → **Add new site → Import an existing project** → 위 GitHub 저장소 선택.
-빌드 설정은 `netlify.toml` 에 이미 들어있어 그대로 두면 됩니다
-(publish = 루트, functions = `netlify/functions`).
+### 2) Vercel 프로젝트 생성
+Vercel → **Add New… → Project → Import** → 위 GitHub 저장소 선택 → **Deploy**.
+`npm install` 과 `api/` 함수 빌드는 Vercel이 자동으로 처리합니다. (`vercel.json` 이미 포함)
 
-### 3) 데이터베이스(Netlify DB / Neon) 연결
-사이트 대시보드 → **Integrations(또는 Extensions) → Netlify DB** 추가 → 프로비저닝하면
-`NETLIFY_DATABASE_URL` 환경변수가 자동으로 사이트에 주입됩니다.
-(별도 Neon 프로젝트를 직접 만들어 `NETLIFY_DATABASE_URL` 로 넣어도 됩니다.)
+### 3) 데이터베이스(Neon) 연결
+프로젝트 → **Storage → Create Database → Neon** 선택 → 생성하면
+`DATABASE_URL` / `POSTGRES_URL` 등 **연결 환경변수가 프로젝트에 자동 주입**됩니다.
+(별도 Neon 프로젝트를 직접 만들어 `DATABASE_URL` 로 넣어도 됩니다 — pooled 연결 문자열 권장.)
 
-> 무료 플랜: Netlify Functions(월 125k 호출) + Neon 무료 티어로 충분합니다.
+> 스키마는 **직접 실행할 필요 없음** — 첫 요청 때 앱이 테이블+샘플상품을 자동 생성합니다.
+> (원하면 `db/schema.sql`·`db/seed.sql` 을 Neon SQL Editor에 수동 실행해도 됩니다.)
 
-### 4) 스키마/시드 적용
-Neon(또는 Netlify DB) 콘솔의 **SQL Editor** 에 아래 두 파일 내용을 차례로 붙여넣어 실행:
-1. `db/schema.sql`  ← 테이블/시퀀스 생성
-2. `db/seed.sql`    ← 관리자 패스코드 + 샘플 상품
-
-로컬에서 `psql` 로 넣어도 됩니다:
-```bash
-psql "$NETLIFY_DATABASE_URL" -f db/schema.sql
-psql "$NETLIFY_DATABASE_URL" -f db/seed.sql
-```
-
-### 5) 환경변수 설정
-사이트 → **Site configuration → Environment variables**:
+### 4) 환경변수 설정
+프로젝트 → **Settings → Environment Variables**:
 
 | 변수 | 값 | 비고 |
 |------|-----|------|
-| `NETLIFY_DATABASE_URL` | (Netlify DB가 자동 설정) | Postgres 연결 문자열 |
-| `ADMIN_PASSCODE` | 원하는 관리자 비밀번호 | 미설정 시 기본값 `toytown-admin` |
+| `DATABASE_URL` | (Neon 연결 시 자동 설정) | Postgres 연결 문자열(pooled) |
+| `ADMIN_PASSCODE` | 관리자 비밀번호 | **필수** — 미설정 시 관리자 로그인 비활성 |
 
-### 6) 배포
-저장소에 push 하면 자동 배포됩니다(또는 대시보드에서 **Trigger deploy**).
-완료 후 `https://<사이트>.netlify.app/` 접속.
+### 5) 배포
+저장소에 push 하면 자동 재배포됩니다(또는 대시보드에서 **Redeploy**).
+완료 후 `https://<프로젝트>.vercel.app/` 접속. 첫 접속 시 테이블 자동 생성 → 회원가입/로그인 동작.
 
 ---
 
 ## 로컬 개발
 ```bash
 npm install
-netlify dev      # 프론트 + /api 함수 + 환경변수 로컬 실행
+npx vercel dev   # 프론트 + /api 함수 + 환경변수 로컬 실행
 ```
-로컬에서도 `NETLIFY_DATABASE_URL`(또는 `DATABASE_URL`)이 필요합니다.
+로컬에서도 `DATABASE_URL`(Neon pooled 문자열)과 `ADMIN_PASSCODE` 가 필요합니다.
 
 ---
 

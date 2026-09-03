@@ -1,13 +1,13 @@
 // ============================================================
-// 토이타운 백엔드 API — 단일 Netlify Function
+// 토이타운 백엔드 API — 단일 Vercel Serverless Function (api/index.js → /api)
 // ============================================================
 // 프론트엔드(config.js)는 같은 도메인의 /api 로 호출한다.
-//   - GET  : ?action=X&param=...        → event.queryStringParameters
-//   - POST : JSON body {action, ...}    → JSON.parse(event.body)  (Content-Type: text/plain)
+//   - GET  : ?action=X&param=...        → req.query
+//   - POST : JSON body {action, ...}    → req.body (Content-Type: text/plain, 문자열/Buffer 파싱)
 // 인증(고객): nickname + phone + authToken (members.auth_token 대조)
 // 인증(관리자): pass === ADMIN_PASSCODE
 //
-// DB: Neon Postgres (Netlify DB). 연결문자열은 NETLIFY_DATABASE_URL.
+// DB: Neon Postgres. 연결문자열은 DATABASE_URL/POSTGRES_URL(Vercel-Neon 자동주입) 등에서 읽는다.
 // 참고: neon HTTP 드라이버는 대화형 트랜잭션을 쓰지 않으므로, 다단계 갱신은
 //       순차 실행한다(이 규모에서는 충분). 필요 시 sql.transaction 으로 강화 가능.
 // ============================================================
@@ -17,7 +17,7 @@ const crypto = require('crypto');
 
 // DB 연결은 지연 초기화한다. 연결문자열이 없어도 모듈 로드 시 죽지 않고(=502 방지),
 // 실제 쿼리 시점에 읽을 수 있는 에러를 던져 핸들러의 try/catch가 JSON 오류로 응답하게 한다.
-const _DB_URL = process.env.NETLIFY_DATABASE_URL || process.env.NETLIFY_DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+const _DB_URL = process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.NETLIFY_DATABASE_URL || process.env.POSTGRES_PRISMA_URL || process.env.DATABASE_URL_UNPOOLED || process.env.POSTGRES_URL_NON_POOLING || process.env.NETLIFY_DATABASE_URL_UNPOOLED;
 const sql = _DB_URL
   ? neon(_DB_URL)
   : function () {
@@ -63,13 +63,17 @@ function genOrderNo() {
   return 'T' + stamp + p(Math.floor(Math.random() * 1000), 3);
 }
 
-function readParams(event) {
-  if (event.httpMethod === 'GET') return event.queryStringParameters || {};
-  try { return JSON.parse(event.body || '{}'); } catch (e) { return {}; }
+function readParams(req) {
+  if (req.method === 'GET') return req.query || {};
+  let b = req.body;
+  if (b == null || b === '') return {};
+  if (typeof b === 'string') { try { return JSON.parse(b); } catch (e) { return {}; } }
+  if (Buffer.isBuffer(b)) { try { return JSON.parse(b.toString('utf8')); } catch (e) { return {}; } }
+  return b;
 }
-function clientIp(event) {
-  const h = event.headers || {};
-  return (h['x-nf-client-connection-ip'] || (h['x-forwarded-for'] || '').split(',')[0] || '').trim();
+function clientIp(req) {
+  const h = (req && req.headers) || {};
+  return ((h['x-forwarded-for'] || '').split(',')[0] || h['x-real-ip'] || '').trim();
 }
 
 // ---------- 인증 ----------
@@ -966,20 +970,19 @@ async function ensureSchema() {
 }
 
 // ============================================================
-exports.handler = async function (event) {
-  const headers = { 'Content-Type': 'application/json; charset=utf-8' };
-  const params = readParams(event);
+module.exports = async (req, res) => {
+  const params = readParams(req);
   const action = params.action;
-  const respond = (obj, status) => ({ statusCode: status || 200, headers, body: JSON.stringify(obj) });
+  const send = (obj, status) => res.status(status || 200).json(obj);
 
-  if (!action || !handlers[action]) return respond(fail('알 수 없는 요청입니다: ' + (action || '(none)')));
+  if (!action || !handlers[action]) return send(fail('알 수 없는 요청입니다: ' + (action || '(none)')));
 
   try {
     await ensureSchema(); // 첫 요청 시 테이블 자동 생성(이미 있으면 즉시 통과)
-    if (CUSTOMER_ACTIONS.has(action) && (await isBlacklisted(event))) return respond(fail('접근이 제한되었습니다.'));
-    const result = await handlers[action](params, event);
-    return respond(result);
+    if (CUSTOMER_ACTIONS.has(action) && (await isBlacklisted(req))) return send(fail('접근이 제한되었습니다.'));
+    const result = await handlers[action](params, req);
+    return send(result);
   } catch (e) {
-    return respond(fail(String((e && e.message) || e)));
+    return send(fail(String((e && e.message) || e)));
   }
 };
