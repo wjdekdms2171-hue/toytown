@@ -5,7 +5,7 @@
 //   - GET  : ?action=X&param=...        → req.query
 //   - POST : JSON body {action, ...}    → req.body (Content-Type: text/plain, 문자열/Buffer 파싱)
 // 인증(고객): nickname + phone + authToken (members.auth_token 대조)
-// 인증(관리자): pass === ADMIN_PASSCODE
+// 인증(관리자): pass === ADMIN_PASSCODE (POST 본문으로만 받음, 5회 연속 실패 시 잠금)
 //
 // DB: Neon Postgres. 연결문자열은 DATABASE_URL/POSTGRES_URL(Vercel-Neon 자동주입) 등에서 읽는다.
 // 참고: neon HTTP 드라이버는 대화형 트랜잭션을 쓰지 않으므로, 다단계 갱신은
@@ -25,11 +25,12 @@ const sql = _DB_URL
     };
 
 // 관리자 비밀번호는 코드에 두지 않는다. 배포 시 Netlify 환경변수 ADMIN_PASSCODE 로 설정.
-// - isAdmin: 요청의 pass 를 env(ADMIN_PASSCODE) 평문과 비교하거나 DB 저장 해시와 대조.
-// - _adminHash: 첫 요청(ensureSchema) 때 admin_config 에서 로드되는 저장 해시
-//   (= env 값의 scrypt 해시, 암호화 저장). env 미설정 시 관리자 로그인은 비활성.
+// - 실제 비밀번호는 admin_config 의 ADMIN_PASS_HASH(scrypt 해시)에 저장되고, 관리자 페이지에서 바꿀 수 있다.
+// - env ADMIN_PASSCODE 는 "초기 비밀번호"다. 저장된 해시가 없을 때만 그 값으로 채운다(ensureSchema).
 const ADMIN_PASSCODE = process.env.ADMIN_PASSCODE || '';
-let _adminHash = null;
+const ADMIN_PASS_MIN_LEN = 4;
+const ADMIN_MAX_FAILS = 5;          // 연속으로 이만큼 틀리면 관리자 로그인 잠금
+const ADMIN_LOCK_FALLBACK_MIN = 30; // 경고 메일을 못 보낸 경우에만 적용되는 자동 해제 시간(분)
 const FREE_SHIPPING_THRESHOLD = 100000;
 const BASE_SHIPPING_FEE = 4000;
 const REMOTE_AREA_FEE = 4000;
@@ -82,11 +83,124 @@ async function authMember(p) {
   const r = await sql`SELECT * FROM members WHERE nickname=${p.nickname} AND phone=${p.phone} AND auth_token=${p.authToken} LIMIT 1`;
   return r[0] || null;
 }
-function isAdmin(p) {
-  if (!p || !p.pass) return false;
-  if (ADMIN_PASSCODE && String(p.pass) === ADMIN_PASSCODE) return true; // env 평문 오버라이드(선택)
-  if (_adminHash) return verifyPassword(String(p.pass), _adminHash);    // DB 저장 해시와 대조
-  return false;
+// 관리자 인증은 요청 진입부(adminGate)에서 한 번만 수행하고, 통과한 요청에만 표식을 남긴다.
+// (Symbol 키라 요청 JSON/쿼리로는 위조할 수 없다.) 각 핸들러는 isAdmin 으로 표식만 확인한다.
+const ADMIN_OK = Symbol('adminOk');
+function isAdmin(p) { return !!(p && p[ADMIN_OK]); }
+function adminPassMatches(pass, hash) {
+  if (hash) return verifyPassword(String(pass), hash);
+  return !!ADMIN_PASSCODE && String(pass) === ADMIN_PASSCODE; // 저장된 해시가 아직 없을 때만 env 초기값과 비교
+}
+
+// ---------- 관리자 로그인 잠금 ----------
+// 비밀번호를 ADMIN_MAX_FAILS 회 연속으로 틀리면 관리자 로그인을 잠그고 보안 경고 메일을 보낸다.
+// 잠긴 동안에는 올바른 비밀번호도 거부되며, 메일의 [잠금 풀기] 버튼(adminUnlock)으로만 풀린다.
+// 상태는 admin_config 에 저장: ADMIN_FAIL_COUNT(연속 실패 횟수), ADMIN_LOCK({at, mailed, tokenHash}).
+// 비밀번호 해시도 매 요청 DB 에서 읽는다 (비밀번호를 바꾸면 모든 서버 인스턴스에 즉시 반영되도록).
+function sha256(s) { return crypto.createHash('sha256').update(String(s)).digest('hex'); }
+
+async function clearAdminLock() {
+  await sql`DELETE FROM admin_config WHERE key IN ('ADMIN_FAIL_COUNT', 'ADMIN_LOCK')`;
+}
+
+async function readAdminLockState() {
+  const rows = await sql`SELECT key, value FROM admin_config WHERE key IN ('ADMIN_FAIL_COUNT', 'ADMIN_LOCK', 'ADMIN_PASS_HASH')`;
+  let fails = 0, lock = null, hash = null;
+  for (const r of rows) {
+    if (r.key === 'ADMIN_FAIL_COUNT') fails = toNum(r.value);
+    else if (r.key === 'ADMIN_PASS_HASH') hash = r.value;
+    else { try { lock = JSON.parse(r.value); } catch (e) { lock = null; } }
+  }
+  // 메일을 보내지 못한 잠금은 풀 방법이 없으므로 일정 시간이 지나면 자동으로 해제한다.
+  if (lock && !lock.mailed && Date.now() - new Date(lock.at).getTime() > ADMIN_LOCK_FALLBACK_MIN * 60000) {
+    await clearAdminLock();
+    return { fails: 0, lock: null, hash };
+  }
+  return { fails, lock, hash };
+}
+
+function adminLockedResponse(lock) {
+  const how = lock && lock.mailed
+    ? '보안 경고 메일의 [잠금 풀기] 버튼을 눌러주세요.'
+    : ADMIN_LOCK_FALLBACK_MIN + '분 뒤에 다시 시도해주세요.';
+  return Object.assign(fail('비밀번호를 ' + ADMIN_MAX_FAILS + '회 틀려 관리자 로그인이 잠겼습니다. ' + how), { locked: true });
+}
+
+function siteUrl(req) {
+  if (process.env.SITE_URL) return process.env.SITE_URL.replace(/\/+$/, '');
+  return 'https://' + (process.env.VERCEL_PROJECT_PRODUCTION_URL || (req.headers && req.headers.host) || '');
+}
+
+// Resend(https://resend.com) REST API 로 발송. 환경변수가 없거나 발송에 실패하면 false.
+async function sendAdminLockMail(token, req) {
+  const key = process.env.RESEND_API_KEY;
+  const to = process.env.ADMIN_ALERT_EMAIL;
+  if (!key || !to) return false;
+  const link = siteUrl(req) + '/admin?unlock=' + token;
+  const when = new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
+  const ip = (clientIp(req) || '알 수 없음').replace(/[^0-9a-fA-F.:가-힣 ]/g, '');
+  const html =
+    '<div style="font-family:sans-serif;font-size:15px;line-height:1.6;color:#222;">' +
+    '<h2 style="margin:0 0 12px;">관리자 페이지 로그인이 잠겼습니다</h2>' +
+    '<p>관리자 비밀번호를 ' + ADMIN_MAX_FAILS + '회 연속으로 틀려 관리자 로그인을 잠갔습니다.</p>' +
+    '<p>시각: ' + when + '<br>접속 IP: ' + ip + '</p>' +
+    '<p>본인이 시도한 것이 맞다면 아래 버튼으로 잠금을 풀어주세요. 잠금을 풀기 전에는 올바른 비밀번호로도 로그인할 수 없습니다.</p>' +
+    '<p><a href="' + link + '" style="display:inline-block;padding:12px 22px;background:#8E6FD8;color:#fff;border-radius:8px;text-decoration:none;font-weight:bold;">잠금 풀기</a></p>' +
+    '<p style="color:#666;font-size:13px;">본인이 시도한 것이 아니라면 누군가 비밀번호를 추측하고 있는 것입니다. 잠금을 푼 뒤 관리자 비밀번호를 바꾸는 것을 권장합니다.</p>' +
+    '</div>';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: process.env.ALERT_FROM_EMAIL || 'Toytown <onboarding@resend.dev>',
+        to: [to],
+        subject: '[토이타운] 관리자 페이지 로그인이 잠겼습니다',
+        html
+      }),
+      signal: ctrl.signal
+    });
+    return r.ok;
+  } catch (e) {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function lockAdmin(req) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const lock = { at: new Date().toISOString(), mailed: false, tokenHash: sha256(token) };
+  // DO NOTHING: 여러 요청이 동시에 한도를 넘겨도 잠금과 메일은 한 번만 만든다.
+  const ins = await sql`INSERT INTO admin_config(key, value) VALUES ('ADMIN_LOCK', ${JSON.stringify(lock)})
+                        ON CONFLICT (key) DO NOTHING RETURNING key`;
+  if (!ins.length) return (await readAdminLockState()).lock || lock;
+  lock.mailed = await sendAdminLockMail(token, req);
+  if (lock.mailed) await sql`UPDATE admin_config SET value=${JSON.stringify(lock)} WHERE key='ADMIN_LOCK'`;
+  return lock;
+}
+
+// pass 가 실린 요청(=관리자 요청)을 검사한다. 거부할 때는 응답 객체를, 통과/해당없음이면 null 을 돌려준다.
+async function adminGate(p, req) {
+  if (!p || !p.pass) return null;
+  // 비밀번호가 주소(쿼리스트링)에 남지 않도록 관리자 요청은 POST 본문으로만 받는다.
+  if (req.method !== 'POST') return fail('관리자 요청 방식이 변경되었습니다. 페이지를 새로고침한 뒤 다시 시도해주세요.');
+  const st = await readAdminLockState();
+  if (st.lock) return adminLockedResponse(st.lock);
+  if (adminPassMatches(p.pass, st.hash)) {
+    if (st.fails > 0) await sql`DELETE FROM admin_config WHERE key='ADMIN_FAIL_COUNT'`;
+    p[ADMIN_OK] = true;
+    return null;
+  }
+  const r = await sql`INSERT INTO admin_config(key, value) VALUES ('ADMIN_FAIL_COUNT', '1')
+                      ON CONFLICT (key) DO UPDATE SET value = (admin_config.value::int + 1)::text RETURNING value`;
+  const fails = toNum(r[0].value);
+  if (fails < ADMIN_MAX_FAILS) {
+    return Object.assign(fail('비밀번호가 틀렸습니다. (' + fails + '/' + ADMIN_MAX_FAILS + '회 실패, ' + ADMIN_MAX_FAILS + '회 틀리면 잠깁니다)'), { authFailed: true });
+  }
+  return adminLockedResponse(await lockAdmin(req));
 }
 async function isBlacklisted(event) {
   const ip = clientIp(event);
@@ -440,6 +554,29 @@ const handlers = {
   },
 
   // ================= 관리자 =================
+  // 보안 경고 메일의 [잠금 풀기] → admin 페이지가 토큰을 POST 로 보낸다.
+  // (GET 은 받지 않는다: 메일 서비스의 링크 미리보기가 잠금을 풀어버리지 않도록)
+  async adminUnlock(p, req) {
+    if (req.method !== 'POST') return fail('잘못된 요청입니다.');
+    const st = await readAdminLockState();
+    if (!st.lock) return ok();
+    const given = Buffer.from(sha256(p.token || ''), 'hex');
+    const want = Buffer.from(String(st.lock.tokenHash || ''), 'hex');
+    if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) return fail('잠금 해제 링크가 올바르지 않습니다. 가장 최근에 받은 메일의 버튼을 눌러주세요.');
+    await clearAdminLock();
+    return ok();
+  },
+
+  // 관리자 비밀번호 변경 (pass = 현재 비밀번호, newPass = 새 비밀번호)
+  async adminChangePassword(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const np = p.newPass == null ? '' : String(p.newPass);
+    if (np.length < ADMIN_PASS_MIN_LEN) return fail('새 비밀번호는 ' + ADMIN_PASS_MIN_LEN + '자 이상으로 입력해주세요.');
+    await sql`INSERT INTO admin_config(key, value) VALUES ('ADMIN_PASS_HASH', ${hashPassword(np)})
+              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    return ok();
+  },
+
   async orders(p) {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
     const rows = await sql`SELECT * FROM orders WHERE confirmed=false AND (transfer_status IS DISTINCT FROM '주문취소') ORDER BY created_at ASC, id ASC`;
@@ -952,13 +1089,14 @@ async function ensureSchema() {
     await sql`CREATE INDEX IF NOT EXISTS idx_credit_member ON credit_ledger(member_id)`;
     await sql`CREATE INDEX IF NOT EXISTS idx_shipreq_status ON shipment_requests(status)`;
     await sql`CREATE INDEX IF NOT EXISTS idx_prepay_status ON prepay_requests(status)`;
-    // 관리자 비번(env ADMIN_PASSCODE)이 설정된 경우에만 그 값을 scrypt 해시로 DB에 저장한다
-    // (평문 아님, 암호화 저장, 최초 1회). env 미설정 시 관리자 로그인은 비활성 상태로 둔다.
+    // 관리자 비밀번호: 저장된 해시가 없으면 env ADMIN_PASSCODE(초기 비밀번호)의 scrypt 해시로 채운다.
+    // 이미 있으면 건드리지 않는다 (관리자 페이지에서 바꾼 비밀번호가 재배포로 되돌아가지 않도록).
+    // env 미설정 + 저장 해시 없음이면 관리자 로그인은 비활성 상태.
     if (ADMIN_PASSCODE) {
-      await sql`INSERT INTO admin_config(key, value) VALUES ('ADMIN_PASSCODE_HASH', ${hashPassword(ADMIN_PASSCODE)}) ON CONFLICT (key) DO NOTHING`;
+      await sql`INSERT INTO admin_config(key, value) VALUES ('ADMIN_PASS_HASH', ${hashPassword(ADMIN_PASSCODE)}) ON CONFLICT (key) DO NOTHING`;
     }
-    const _ah = await sql`SELECT value FROM admin_config WHERE key = 'ADMIN_PASSCODE_HASH' LIMIT 1`;
-    _adminHash = _ah[0] ? _ah[0].value : null;
+    // 예전 버전이 쓰던 키(최초 비밀번호의 해시가 갱신 없이 남아 있었음)는 더 이상 쓰지 않으므로 지운다.
+    await sql`DELETE FROM admin_config WHERE key = 'ADMIN_PASSCODE_HASH'`;
     const samples = [
       ['말랑 곰돌이 인형', 15000, 20, 8, 4],
       ['토끼 주먹 인형', 12000, 15, 8, 4],
@@ -986,6 +1124,8 @@ module.exports = async (req, res) => {
   try {
     await ensureSchema(); // 첫 요청 시 테이블 자동 생성(이미 있으면 즉시 통과)
     if (CUSTOMER_ACTIONS.has(action) && (await isBlacklisted(req))) return send(fail('접근이 제한되었습니다.'));
+    const denied = await adminGate(params, req);
+    if (denied) return send(denied);
     const result = await handlers[action](params, req);
     return send(result);
   } catch (e) {

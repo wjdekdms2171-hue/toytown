@@ -31,6 +31,13 @@
 ⚠ API_URL이 아직 설정되지 않았습니다. config.js 파일을 열어 API_URL 값을 웹 앱 배포 URL로 바꿔주세요.
 </div>
 
+<div class="card" id="unlockCard" style="display:none;">
+<h2>관리자 로그인 잠금 해제</h2>
+<p>비밀번호를 여러 번 틀려 관리자 로그인이 잠겨 있습니다. 본인이 맞다면 아래 버튼을 눌러 잠금을 풀어주세요.</p>
+<button class="primary" id="unlockBtn">잠금 풀기</button>
+<div id="unlockMsg"></div>
+</div>
+
 <div class="card" id="loginCard">
 <h2>관리자 로그인</h2>
 <label for="passInput">비밀번호</label>
@@ -56,7 +63,18 @@
 <a href="#" id="subTabBlacklist">🚫 IP차단관리</a>
 </nav>
 <div id="logoutRow" style="display:none; text-align:right; margin-top:6px;">
+<button class="small" id="changePassToggleBtn">비밀번호 변경</button>
 <button class="small" id="adminLogoutBtn">관리자 로그아웃</button>
+</div>
+
+<div class="card" id="changePassCard" style="display:none;">
+<h2>관리자 비밀번호 변경</h2>
+<label for="newPassInput">새 비밀번호</label>
+<input type="password" id="newPassInput" autocomplete="new-password">
+<label for="newPassConfirmInput">새 비밀번호 확인</label>
+<input type="password" id="newPassConfirmInput" autocomplete="new-password">
+<button class="primary" id="changePassBtn">변경</button>
+<div id="changePassMsg"></div>
 </div>
 
 <div class="card" id="ordersCard" style="display:none;">
@@ -500,6 +518,48 @@ localStorage.removeItem(ADMIN_SESSION_KEY);
 location.reload();
 };
 
+// 로그인된 상태에서 비밀번호가 틀렸다는 응답을 받으면(다른 기기에서 비밀번호를 바꾼 경우) 즉시 로그아웃한다.
+// 그대로 두면 1분 자동 새로고침이 틀린 비밀번호로 계속 요청해 실패 횟수가 쌓이고 로그인이 잠긴다.
+var rawApiPost = apiPost;
+apiPost = async function (body) {
+var res = await rawApiPost(body);
+if (res && res.authFailed && adminPass) {
+adminPass = "";
+localStorage.removeItem(ADMIN_SESSION_KEY);
+alert("관리자 비밀번호가 변경되었습니다. 다시 로그인해주세요.");
+location.reload();
+}
+return res;
+};
+
+document.getElementById("changePassToggleBtn").onclick = function () {
+var card = document.getElementById("changePassCard");
+card.style.display = card.style.display === "none" ? "block" : "none";
+};
+
+document.getElementById("changePassBtn").onclick = async function () {
+var msg = document.getElementById("changePassMsg");
+var newPass = document.getElementById("newPassInput").value;
+if (newPass !== document.getElementById("newPassConfirmInput").value) {
+msg.innerHTML = '<div class="msg error">새 비밀번호가 서로 다릅니다.</div>';
+return;
+}
+var btn = document.getElementById("changePassBtn");
+btn.disabled = true;
+try {
+var res = await apiPost({ action: "adminChangePassword", newPass: newPass, pass: adminPass });
+if (!res.ok) throw new Error(res.error || "변경에 실패했습니다.");
+adminPass = newPass;
+localStorage.setItem(ADMIN_SESSION_KEY, newPass);
+document.getElementById("newPassInput").value = "";
+document.getElementById("newPassConfirmInput").value = "";
+msg.innerHTML = '<div class="msg success">비밀번호가 변경되었습니다. 다른 기기에서는 새 비밀번호로 다시 로그인해야 합니다.</div>';
+} catch (err) {
+msg.innerHTML = '<div class="msg error">' + escapeHtml(String(err.message || err)) + '</div>';
+}
+btn.disabled = false;
+};
+
 document.getElementById("loginBtn").onclick = async function () {
 var pass = document.getElementById("passInput").value;
 if (!pass) return;
@@ -507,7 +567,7 @@ var btn = document.getElementById("loginBtn");
 btn.disabled = true;
 btn.textContent = "확인 중...";
 try {
-var res = await apiGet("orders", { pass: pass });
+var res = await apiPost({ action: "orders", pass: pass });
 if (!res.ok) {
 document.getElementById("loginMsg").innerHTML = '<div class="msg error">' + escapeHtml(res.error || "비밀번호가 틀렸습니다.") + '</div>';
 btn.disabled = false;
@@ -523,25 +583,56 @@ btn.textContent = "확인";
 };
 
 // 저장된 관리자 로그인이 있으면 자동 로그인 시도 (item5: 로그인 유지)
-(async function tryAutoLogin() {
+async function tryAutoLogin() {
 var saved = localStorage.getItem(ADMIN_SESSION_KEY);
 if (!saved || !isConfigured()) return;
 try {
-var res = await apiGet("orders", { pass: saved });
+var res = await apiPost({ action: "orders", pass: saved });
 if (res.ok) enterAdmin(saved, res.orders);
+else if (res.locked) document.getElementById("loginMsg").innerHTML = '<div class="msg error">' + escapeHtml(res.error) + '</div>';
+// 저장된 비밀번호가 더 이상 맞지 않으면 지운다 (새로고침할 때마다 실패 횟수가 쌓여 잠기지 않도록)
+else localStorage.removeItem(ADMIN_SESSION_KEY);
 } catch (err) { /* 무시하고 로그인 화면 유지 */ }
-})();
+}
+
+// 보안 경고 메일의 [잠금 풀기] 링크(?unlock=토큰)로 들어온 경우: 버튼을 눌러야 잠금이 풀린다.
+var unlockToken = new URLSearchParams(location.search).get("unlock");
+if (unlockToken) {
+document.getElementById("loginCard").style.display = "none";
+document.getElementById("unlockCard").style.display = "block";
+} else {
+tryAutoLogin();
+}
+
+document.getElementById("unlockBtn").onclick = async function () {
+var btn = document.getElementById("unlockBtn");
+btn.disabled = true;
+btn.textContent = "해제 중...";
+try {
+var res = await apiPost({ action: "adminUnlock", token: unlockToken });
+if (!res.ok) throw new Error(res.error || "잠금 해제에 실패했습니다.");
+history.replaceState(null, "", location.pathname);
+document.getElementById("unlockCard").style.display = "none";
+document.getElementById("loginCard").style.display = "block";
+document.getElementById("loginMsg").innerHTML = '<div class="msg success">잠금이 해제되었습니다. 다시 로그인해주세요.</div>';
+tryAutoLogin();
+} catch (err) {
+document.getElementById("unlockMsg").innerHTML = '<div class="msg error">' + escapeHtml(String(err.message || err)) + '</div>';
+btn.disabled = false;
+btn.textContent = "잠금 풀기";
+}
+};
 
 document.getElementById("refreshBtn").onclick = loadOrders;
 
 async function loadOrders() {
 document.getElementById("ordersList").innerHTML = '<div class="loading">불러오는 중...</div>';
 try {
-var res = await apiGet("orders", { pass: adminPass });
+var res = await apiPost({ action: "orders", pass: adminPass });
 if (!res.ok) throw new Error(res.error || "불러오기 실패");
 var autoConfirmed = [];
 try {
-var res2 = await apiGet("confirmedOrders", { pass: adminPass });
+var res2 = await apiPost({ action: "confirmedOrders", pass: adminPass });
 if (res2.ok) {
 autoConfirmed = (res2.orders || []).filter(function (o) { return o.autoConfirmedByCredit && !o.opened; });
 }
@@ -752,7 +843,7 @@ var progressSortMode = "date"; // "date" = 최신등록순(기본), "queue" = �
 async function loadProgress() {
 document.getElementById("progressList").innerHTML = '<div class="loading">불러오는 중...</div>';
 try {
-var res = await apiGet("confirmedOrders", { pass: adminPass });
+var res = await apiPost({ action: "confirmedOrders", pass: adminPass });
 if (!res.ok) throw new Error(res.error || "불러오기 실패");
 progressOrdersCache = res.orders || [];
 sortProgressOrders();
@@ -976,7 +1067,7 @@ renderTransferList();
 async function loadTransferList() {
 document.getElementById("transferList").innerHTML = '<div class="loading">불러오는 중...</div>';
 try {
-var res = await apiGet("confirmedOrders", { pass: adminPass });
+var res = await apiPost({ action: "confirmedOrders", pass: adminPass });
 if (!res.ok) throw new Error(res.error || "불러오기 실패");
 transferOrdersCache = (res.orders || []).filter(function (o) { return o.opened; });
 renderTransferList();
@@ -1380,7 +1471,7 @@ document.getElementById("refreshPrepayBtn").onclick = loadPrepay;
 async function loadPrepay() {
 document.getElementById("prepayList").innerHTML = '<div class="loading">불러오는 중...</div>';
 try {
-var res = await apiGet("prepayRequests", { pass: adminPass });
+var res = await apiPost({ action: "prepayRequests", pass: adminPass });
 if (!res.ok) throw new Error(res.error || "불러오기 실패");
 renderPrepay(res.requests || []);
 } catch (err) {
@@ -1473,7 +1564,7 @@ var editingOriginalName = ""; // 기존 상품 수정 중이면 원래 이름 �
 
 async function loadAdminProducts() {
 try {
-var res = await apiGet("productsAdmin", { pass: adminPass });
+var res = await apiPost({ action: "productsAdmin", pass: adminPass });
 if (!res.ok) throw new Error(res.error || "상품 목록을 불러오지 못했습니다.");
 adminProducts = res.products || [];
 renderProductSelect();
@@ -1870,7 +1961,7 @@ var inventoryProductsLoaded = false;
 async function loadInventoryProducts() {
 if (inventoryProductsLoaded) return;
 try {
-var res = await apiGet("productsAdmin", { pass: adminPass });
+var res = await apiPost({ action: "productsAdmin", pass: adminPass });
 if (res.ok) {
 inventoryProducts = res.products || [];
 inventoryProductsLoaded = true;
@@ -2004,7 +2095,7 @@ btn.disabled = true;
 btn.textContent = "조회 중...";
 msgEl.innerHTML = "";
 try {
-var res = await apiGet("adminFindMember", { pass: adminPass, nickname: nickname });
+var res = await apiPost({ action: "adminFindMember", pass: adminPass, nickname: nickname });
 if (!res.ok) {
 msgEl.innerHTML = '<div class="msg error">' + escapeHtml(res.error || "조회에 실패했습니다.") + '</div>';
 return;
@@ -2119,7 +2210,7 @@ var allMembersLoading = null;
 
 function loadAllMembersForAutocomplete() {
 if (allMembersCache || allMembersLoading) return allMembersLoading;
-allMembersLoading = apiGet("adminMembersList", { pass: adminPass }).then(function (res) {
+allMembersLoading = apiPost({ action: "adminMembersList", pass: adminPass }).then(function (res) {
 if (res && res.ok) allMembersCache = res.members || [];
 else allMembersCache = [];
 return allMembersCache;
@@ -2444,7 +2535,7 @@ async function loadDashboard() {
 var el = document.getElementById("dashboardBody");
 el.innerHTML = '<div class="loading">불러오는 중...</div>';
 try {
-var res = await apiGet("dashboardStats", { pass: adminPass });
+var res = await apiPost({ action: "dashboardStats", pass: adminPass });
 if (!res.ok) throw new Error(res.error || "불러오기 실패");
 renderDashboard(res.stats);
 } catch (err) {
@@ -2473,7 +2564,7 @@ async function loadMemberFull() {
 var el = document.getElementById("memberFullBody");
 el.innerHTML = '<div class="loading">불러오는 중...</div>';
 try {
-var res = await apiGet("adminMembersFull", { pass: adminPass });
+var res = await apiPost({ action: "adminMembersFull", pass: adminPass });
 if (!res.ok) throw new Error(res.error || "불러오기 실패");
 memberFullCache = res.members || [];
 renderMemberFull();
@@ -2564,7 +2655,7 @@ overlay.innerHTML = '<div class="detail-modal-box"><div class="detail-empty">불
 document.body.appendChild(overlay);
 overlay.onclick = function (e) { if (e.target === overlay) document.body.removeChild(overlay); };
 try {
-var res = await apiGet("adminMemberDetail", { pass: adminPass, nickname: nickname });
+var res = await apiPost({ action: "adminMemberDetail", pass: adminPass, nickname: nickname });
 if (!res.ok) {
 overlay.querySelector(".detail-modal-box").innerHTML =
 '<button type="button" class="detail-modal-close">✕</button><div class="msg error">' + escapeHtml(res.error || "불러오지 못했습니다.") + '</div>';
@@ -2675,7 +2766,7 @@ async function loadInventoryFull() {
 var el = document.getElementById("inventoryFullBody");
 el.innerHTML = '<div class="loading">불러오는 중...</div>';
 try {
-var res = await apiGet("productsAdmin", { pass: adminPass });
+var res = await apiPost({ action: "productsAdmin", pass: adminPass });
 if (!res.ok) throw new Error(res.error || "불러오기 실패");
 inventoryFullCache = res.products || [];
 renderInventoryFull();
@@ -2841,7 +2932,7 @@ async function loadSaleLog() {
 var el = document.getElementById("saleLogBody");
 el.innerHTML = '<div class="loading">불러오는 중...</div>';
 try {
-var res = await apiGet("saleStockLog", { pass: adminPass, limit: 200 });
+var res = await apiPost({ action: "saleStockLog", pass: adminPass, limit: 200 });
 if (!res.ok) throw new Error(res.error || "불러오기 실패");
 saleLogCache = { saleLog: res.saleLog || [], stockinLog: res.stockinLog || [] };
 renderSaleLog();
@@ -2902,7 +2993,7 @@ async function loadBlacklist() {
 var el = document.getElementById("blacklistBody");
 el.innerHTML = '<div class="loading">불러오는 중...</div>';
 try {
-var res = await apiGet("adminBlacklistList", { pass: adminPass });
+var res = await apiPost({ action: "adminBlacklistList", pass: adminPass });
 if (!res.ok) throw new Error(res.error || "불러오기 실패");
 blacklistCache = res.list || [];
 renderBlacklist();
