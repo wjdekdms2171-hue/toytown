@@ -637,7 +637,13 @@ const handlers = {
 
   async deleteProduct(p) {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
-    await sql`DELETE FROM products WHERE name=${p.name}`;
+    // 주문/판매/입고 기록은 상품명을 따로 보관하므로, 상품 참조(FK)만 끊고 기록은 남긴다.
+    await sql.transaction([
+      sql`UPDATE order_items SET product_id=NULL WHERE product_id IN (SELECT id FROM products WHERE name=${p.name})`,
+      sql`UPDATE sale_log SET product_id=NULL WHERE product_id IN (SELECT id FROM products WHERE name=${p.name})`,
+      sql`UPDATE stockin_log SET product_id=NULL WHERE product_id IN (SELECT id FROM products WHERE name=${p.name})`,
+      sql`DELETE FROM products WHERE name=${p.name}`
+    ]);
     return ok();
   },
 
