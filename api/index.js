@@ -637,7 +637,16 @@ const handlers = {
 
   async deleteProduct(p) {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
-    await sql`DELETE FROM products WHERE name=${p.name}`;
+    const prod = (await sql`SELECT id FROM products WHERE name=${p.name} LIMIT 1`)[0];
+    if (!prod) return ok();
+    // 주문/판매/입고 기록이 product_id 로 상품을 참조하면 FK 위반으로 DELETE 가 실패한다.
+    // 기록에는 상품명이 따로 저장돼 있으므로 참조만 끊고(NULL) 상품을 지운다.
+    await sql.transaction([
+      sql`UPDATE order_items SET product_id=NULL WHERE product_id=${prod.id}`,
+      sql`UPDATE sale_log SET product_id=NULL WHERE product_id=${prod.id}`,
+      sql`UPDATE stockin_log SET product_id=NULL WHERE product_id=${prod.id}`,
+      sql`DELETE FROM products WHERE id=${prod.id}`,
+    ]);
     return ok();
   },
 
@@ -959,9 +968,16 @@ async function ensureSchema() {
       ['댕댕이 봉제 인형', 18000, 10, 6, 3],
       ['냥이 쿠션 인형', 22000, 8, 6, 3],
     ];
-    for (const [name, price, stock, full, loose] of samples) {
-      await sql`INSERT INTO products(name, price, stock_qty, full_box_units, loose_box_units)
-        VALUES (${name}, ${price}, ${stock}, ${full}, ${loose}) ON CONFLICT (name) DO NOTHING`;
+    // 예시 상품은 DB 최초 생성 시 단 1회만 넣는다. 콜드스타트마다 넣으면
+    // 관리자가 삭제해도 다음 콜드스타트에 다시 살아난다. 이미 상품이 있는 기존 DB는
+    // 플래그만 기록하고 넣지 않는다.
+    const _seedFlag = await sql`INSERT INTO admin_config(key, value) VALUES ('SAMPLES_SEEDED', '1') ON CONFLICT (key) DO NOTHING RETURNING key`;
+    const _prodCnt = _seedFlag.length ? (await sql`SELECT COUNT(*) AS c FROM products`)[0] : null;
+    if (_prodCnt && toNum(_prodCnt.c) === 0) {
+      for (const [name, price, stock, full, loose] of samples) {
+        await sql`INSERT INTO products(name, price, stock_qty, full_box_units, loose_box_units)
+          VALUES (${name}, ${price}, ${stock}, ${full}, ${loose}) ON CONFLICT (name) DO NOTHING`;
+      }
     }
   })();
   _schemaReady = run;
