@@ -104,6 +104,17 @@ async function addCredit(memberId, type, amount, note, orderNo, by) {
   return r[0] ? r[0].credit_balance : 0;
 }
 
+// 적립금 사용(차감): 잔액이 충분할 때만 조건부로 차감한다. 동시 주문 두 건이 같은 잔액을
+// 이중으로 쓰지 못하게 하려는 것. 잔액 부족이면 null.
+async function useCredit(memberId, amount, note, orderNo, by) {
+  const r = await sql`UPDATE members SET credit_balance = credit_balance - ${amount}, updated_at=now()
+                      WHERE id=${memberId} AND credit_balance >= ${amount} RETURNING credit_balance`;
+  if (!r.length) return null;
+  await sql`INSERT INTO credit_ledger (member_id, type, amount, note, related_order_no, created_by)
+            VALUES (${memberId}, '사용', ${-amount}, ${note || null}, ${orderNo || null}, ${by || null})`;
+  return r[0].credit_balance;
+}
+
 async function cumulativeOf(memberId) {
   const m = (await sql`SELECT cum_baseline, cum_baseline_at FROM members WHERE id=${memberId}`)[0];
   if (!m) return 0;
@@ -132,10 +143,22 @@ async function itemsByOrder(ids) {
 // 주문 확정(입금확정/자동확정 공통): 순번 부여 + 재고 차감 + 판매로그 기록
 async function confirmInternal(order, auto) {
   if (order.confirmed) return order.queue_no;
-  const seq = await sql`SELECT nextval('queue_no_seq') AS n`;
-  const q = toNum(seq[0].n);
-  await sql`UPDATE orders SET confirmed=true, confirmed_at=now(), queue_no=${q}, auto_confirmed_by_credit=${!!auto}
-            WHERE id=${order.id}`;
+  // confirmed=false 조건부 갱신: 입금확정 버튼 연타/동시 요청이 와도 한 번만 확정(재고 이중 차감 방지)
+  const upd = await sql`UPDATE orders SET confirmed=true, confirmed_at=now(), queue_no=nextval('queue_no_seq'), auto_confirmed_by_credit=${!!auto}
+            WHERE id=${order.id} AND confirmed=false RETURNING queue_no`;
+  if (!upd.length) {
+    const cur = (await sql`SELECT queue_no FROM orders WHERE id=${order.id}`)[0];
+    return cur ? cur.queue_no : null;
+  }
+  const q = toNum(upd[0].queue_no);
+  // 양도구매 주문은 원주문 확정 때 이미 재고/매출이 반영됐으므로 다시 반영하지 않는다.
+  // 대신 구매자 입금이 확인된 것이므로 원 양도건을 양도완료로 바꾸고 양도자에게 양도가를 적립한다.
+  if (order.source_order_no) {
+    const src = (await sql`UPDATE orders SET transfer_status='양도완료' WHERE order_no=${order.source_order_no} AND transfer_status='구매중'
+                           RETURNING member_id, order_no, transfer_price`)[0];
+    if (src && src.member_id) await addCredit(src.member_id, '양도적립', toNum(src.transfer_price), '양도완료 ' + src.order_no, src.order_no, auto ? 'system' : 'admin');
+    return q;
+  }
   const items = await sql`SELECT * FROM order_items WHERE order_id=${order.id}`;
   for (const it of items) {
     const prod = (await sql`SELECT * FROM products WHERE name=${it.product_name} LIMIT 1`)[0];
@@ -150,11 +173,25 @@ async function confirmInternal(order, auto) {
 
 // 확정주문 취소 되돌리기: 재고 복구 + 판매로그 상쇄(간단화: 음수 로그)
 async function reverseConfirmed(order) {
+  if (order.source_order_no) return; // 양도구매 주문은 확정 시 재고/매출을 반영하지 않았다
   const items = await sql`SELECT * FROM order_items WHERE order_id=${order.id}`;
   for (const it of items) {
     const prod = (await sql`SELECT * FROM products WHERE name=${it.product_name} LIMIT 1`)[0];
     if (prod) await sql`UPDATE products SET stock_qty = stock_qty + ${it.qty}, updated_at=now() WHERE id=${prod.id}`;
+    // 확정 때 남긴 판매로그를 음수 로그로 상쇄(대시보드 매출/이익이 취소분만큼 부풀지 않도록)
+    const sold = (await sql`SELECT cost_at_sale, profit FROM sale_log WHERE name=${it.product_name} AND qty=${it.qty} AND amount=${toNum(it.amount)} AND source='online'
+                           AND created_at >= ${order.confirmed_at || order.created_at} ORDER BY id LIMIT 1`)[0];
+    const profit = sold ? toNum(sold.profit) : Math.round(toNum(it.amount) - it.qty * (prod ? toNum(prod.cost) : 0));
+    await sql`INSERT INTO sale_log (product_id, name, qty, price, amount, profit, cost_at_sale, source)
+              VALUES (${prod ? prod.id : null}, ${it.product_name}, ${-it.qty}, ${toNum(it.unit_price)}, ${-toNum(it.amount)}, ${-profit}, ${sold ? sold.cost_at_sale : null}, 'cancel')`;
   }
+}
+
+// 양도구매 주문이 취소되면 원 양도건을 다시 '양도중'으로 되돌려 다른 사람이 살 수 있게 한다.
+async function releaseTransferSource(order) {
+  if (!order.source_order_no) return;
+  await sql`UPDATE orders SET transfer_status='양도중', transfer_buyer_nickname=NULL, transfer_buyer_member_id=NULL
+            WHERE order_no=${order.source_order_no} AND transfer_status='구매중'`;
 }
 
 // 상품 단위수(개당/풀박스/낱박스) → 낱개 환산 수량
@@ -186,11 +223,11 @@ function mapPublicProduct(p) {
 // ============================================================
 const handlers = {
   // ---------------- 인증/회원 ----------------
-  async login(p) {
+  async login(p, req) {
     const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} LIMIT 1`)[0];
     if (!m || !verifyPassword(p.password, m.password_hash)) return fail('아이디 또는 비밀번호가 올바르지 않습니다.');
     const tok = newToken();
-    await sql`UPDATE members SET auth_token=${tok}, last_login=now() WHERE id=${m.id}`;
+    await sql`UPDATE members SET auth_token=${tok}, last_login=now(), last_login_ip=${clientIp(req) || null} WHERE id=${m.id}`;
     return ok({ nickname: m.nickname, phone: m.phone, authToken: tok, name: m.name || '' });
   },
 
@@ -252,9 +289,11 @@ const handlers = {
       const it = items[i];
       const prod = (await sql`SELECT * FROM products WHERE name=${it.name} LIMIT 1`)[0];
       if (!prod) return fail('존재하지 않는 상품: ' + it.name);
+      if (prod.incoming_soon || toNum(prod.price) <= 0) return fail('현재 주문할 수 없는 상품입니다: ' + prod.name);
       const per = unitsPer(it.purchaseType, prod);
       const boxes = Math.max(1, toNum(it.unitQty) || 1);
       const qty = boxes * per;
+      if (qty > toNum(prod.stock_qty)) return fail('재고가 부족합니다: ' + prod.name + ' (남은 재고 ' + Math.max(0, toNum(prod.stock_qty)) + '개)');
       const amount = toNum(prod.price) * qty;
       subtotal += amount;
       lines.push({ product_id: prod.id, product_name: prod.name, purchase_type: it.purchaseType || '개당',
@@ -266,6 +305,11 @@ const handlers = {
     const dueAmount = subtotal - creditUsed;
     const orderNo = genOrderNo();
     const needsReceipt = subtotal >= CASH_RECEIPT_THRESHOLD;
+    let newBalance = balance;
+    if (creditUsed > 0) {
+      newBalance = await useCredit(m.id, creditUsed, '주문 ' + orderNo, orderNo, m.nickname);
+      if (newBalance == null) return fail('적립금 잔액이 부족합니다. 새로고침 후 다시 시도해주세요.');
+    }
 
     const ins = await sql`INSERT INTO orders (order_no, member_id, nickname, depositor, phone, total_amount, credit_used, due_amount, needs_cash_receipt)
                           VALUES (${orderNo}, ${m.id}, ${m.nickname}, ${p.depositor || m.name || m.nickname}, ${m.phone},
@@ -275,9 +319,6 @@ const handlers = {
       await sql`INSERT INTO order_items (order_id, product_id, product_name, purchase_type, purchase_unit_qty, qty, unit_price, amount, line_idx)
                 VALUES (${order.id}, ${ln.product_id}, ${ln.product_name}, ${ln.purchase_type}, ${ln.purchase_unit_qty}, ${ln.qty}, ${ln.unit_price}, ${ln.amount}, ${ln.line_idx})`;
     }
-
-    let newBalance = balance;
-    if (creditUsed > 0) newBalance = await addCredit(m.id, '사용', -creditUsed, '주문 ' + orderNo, orderNo, m.nickname);
 
     let queueNo = null;
     let autoConfirmed = false;
@@ -320,8 +361,11 @@ const handlers = {
     if (!o) return fail('주문을 찾을 수 없습니다.');
     if (o.confirmed) return fail('이미 입금확정된 주문은 취소할 수 없습니다.');
     if (o.transfer_status === '주문취소') return fail('이미 취소된 주문입니다.');
-    await sql`UPDATE orders SET transfer_status='주문취소' WHERE id=${o.id}`;
+    const upd = await sql`UPDATE orders SET transfer_status='주문취소' WHERE id=${o.id} AND confirmed=false
+                          AND (transfer_status IS DISTINCT FROM '주문취소') RETURNING id`;
+    if (!upd.length) return fail('이미 처리된 주문입니다.');
     if (toNum(o.credit_used) > 0) await addCredit(m.id, '환불', toNum(o.credit_used), '주문취소 ' + o.order_no, o.order_no, m.nickname);
+    await releaseTransferSource(o);
     return ok();
   },
 
@@ -340,7 +384,9 @@ const handlers = {
     if (!m) return fail('로그인이 필요합니다.');
     const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} AND member_id=${m.id} LIMIT 1`)[0];
     if (!o) return fail('주문을 찾을 수 없습니다.');
-    await sql`UPDATE orders SET transfer_price=${toNum(p.price)} WHERE id=${o.id}`;
+    if (o.transfer_status !== '양도중') return fail('양도중인 주문만 가격을 바꿀 수 있습니다.');
+    if (toNum(p.price) <= 0) return fail('가격을 올바르게 입력해주세요.');
+    await sql`UPDATE orders SET transfer_price=${toNum(p.price)} WHERE id=${o.id} AND transfer_status='양도중'`;
     return ok({ transferPrice: toNum(p.price) });
   },
 
@@ -392,11 +438,20 @@ const handlers = {
     if (!m) return fail('로그인이 필요합니다.');
     const src = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
     if (!src || src.transfer_status !== '양도중') return fail('구매할 수 없는 양도 건입니다.');
+    if (src.member_id === m.id) return fail('본인이 양도한 주문은 구매할 수 없습니다.');
+    // 먼저 원 양도건을 '구매중'으로 선점한다. 두 사람이 동시에 눌러도 한 명만 성공(중복 판매 방지).
+    const claim = await sql`UPDATE orders SET transfer_status='구매중', transfer_buyer_nickname=${m.nickname}, transfer_buyer_member_id=${m.id}
+                            WHERE id=${src.id} AND transfer_status='양도중' RETURNING id`;
+    if (!claim.length) return fail('방금 다른 분이 먼저 구매했습니다.');
     const amount = toNum(src.transfer_price);
     const balance = toNum(m.credit_balance);
     const creditUsed = Math.max(0, Math.min(toNum(p.creditUsed), balance, amount));
     const dueAmount = amount - creditUsed;
     const orderNo = genOrderNo();
+    if (creditUsed > 0 && (await useCredit(m.id, creditUsed, '양도구매 ' + orderNo, orderNo, m.nickname)) == null) {
+      await releaseTransferSource({ source_order_no: src.order_no });
+      return fail('적립금 잔액이 부족합니다. 새로고침 후 다시 시도해주세요.');
+    }
     const ins = await sql`INSERT INTO orders (order_no, member_id, nickname, depositor, phone, total_amount, credit_used, due_amount, source_order_no, needs_cash_receipt)
                           VALUES (${orderNo}, ${m.id}, ${m.nickname}, ${p.depositor || m.name || m.nickname}, ${m.phone},
                                   ${amount}, ${creditUsed}, ${dueAmount}, ${src.order_no}, ${amount >= CASH_RECEIPT_THRESHOLD}) RETURNING *`;
@@ -406,9 +461,10 @@ const handlers = {
       await sql`INSERT INTO order_items (order_id, product_id, product_name, purchase_type, purchase_unit_qty, qty, unit_price, amount, line_idx)
                 VALUES (${ins[0].id}, ${it.product_id}, ${it.product_name}, ${it.purchase_type}, ${it.purchase_unit_qty}, ${toNum(p.qty) || it.qty}, ${it.unit_price}, ${amount}, ${it.line_idx})`;
     }
-    if (creditUsed > 0) await addCredit(m.id, '사용', -creditUsed, '양도구매 ' + orderNo, orderNo, m.nickname);
-    await sql`UPDATE orders SET transfer_status='구매중', transfer_buyer_nickname=${m.nickname}, transfer_buyer_member_id=${m.id} WHERE id=${src.id}`;
-    return ok({ orderNo, amount, dueAmount });
+    // 적립금으로 전액 결제하면 일반 주문처럼 바로 확정(→ 원 양도건 양도완료 + 양도자 적립)
+    let queueNo = null;
+    if (dueAmount <= 0) queueNo = await confirmInternal(ins[0], true);
+    return ok({ orderNo, amount, dueAmount, autoConfirmed: dueAmount <= 0, queueNo });
   },
 
   // ---------------- 순서표(공개) ----------------
@@ -471,6 +527,7 @@ const handlers = {
     const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
     if (!o) return fail('주문을 찾을 수 없습니다.');
     if (o.confirmed) return ok({ queueNo: o.queue_no });
+    if (o.transfer_status === '주문취소') return fail('취소된 주문은 입금확정할 수 없습니다.');
     const queueNo = await confirmInternal(o, false);
     return ok({ queueNo });
   },
@@ -479,8 +536,12 @@ const handlers = {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
     const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
     if (!o) return fail('주문을 찾을 수 없습니다.');
-    await sql`UPDATE orders SET transfer_status='주문취소' WHERE id=${o.id}`;
+    // 미확정·미취소 주문만 취소(연타 시 적립금 이중 환불 방지). 확정주문은 adminCancelConfirmedOrder 로.
+    const upd = await sql`UPDATE orders SET transfer_status='주문취소' WHERE id=${o.id} AND confirmed=false
+                          AND (transfer_status IS DISTINCT FROM '주문취소') RETURNING id`;
+    if (!upd.length) return fail(o.confirmed ? '입금확정된 주문입니다. 확정주문 취소를 이용해주세요.' : '이미 취소된 주문입니다.');
     if (o.member_id && toNum(o.credit_used) > 0) await addCredit(o.member_id, '환불', toNum(o.credit_used), '주문취소(관리자) ' + o.order_no, o.order_no, 'admin');
+    await releaseTransferSource(o);
     return ok();
   },
 
@@ -488,10 +549,18 @@ const handlers = {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
     const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
     if (!o) return fail('주문을 찾을 수 없습니다.');
-    if (o.transfer_status && o.transfer_status !== '주문취소') return fail('양도가 진행된 주문은 취소할 수 없습니다.');
+    if (o.transfer_status === '주문취소') return fail('이미 취소된 주문입니다.');
+    if (o.transfer_status) return fail('양도가 진행된 주문은 취소할 수 없습니다.');
+    if (!o.confirmed) return fail('입금확정되지 않은 주문입니다.');
+    // 확정된 양도구매 주문은 이미 양도자에게 적립금이 지급됐으므로 여기서 취소하면 돈이 맞지 않는다.
+    if (o.source_order_no) return fail('양도로 구매한 주문은 확정 후 취소할 수 없습니다. 원 주문에서 "양도완료 되돌리기"로 처리해주세요.');
+    // 상태를 먼저 조건부로 바꿔 연타 시 재고 복구/환불이 두 번 일어나지 않게 한다.
+    const upd = await sql`UPDATE orders SET transfer_status='주문취소', on_public_queue=false
+                          WHERE id=${o.id} AND confirmed=true AND transfer_status IS NULL RETURNING id`;
+    if (!upd.length) return fail('이미 처리된 주문입니다.');
     await reverseConfirmed(o);
-    await sql`UPDATE orders SET transfer_status='주문취소', on_public_queue=false WHERE id=${o.id}`;
     if (o.member_id && toNum(o.credit_used) > 0) await addCredit(o.member_id, '환불', toNum(o.credit_used), '확정주문취소 ' + o.order_no, o.order_no, 'admin');
+    await releaseTransferSource(o);
     return ok();
   },
 
@@ -541,14 +610,19 @@ const handlers = {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
     const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
     if (!o) return fail('주문을 찾을 수 없습니다.');
+    if (o.transfer_status === '양도완료') return fail('이미 양도완료 처리된 주문입니다.');
+    if (o.transfer_status !== '양도중' && o.transfer_status !== '구매중') return fail('양도중인 주문이 아닙니다.');
     let buyerWarning = '';
     let buyerId = o.transfer_buyer_member_id;
     if (p.buyerNickname) {
       const b = (await sql`SELECT * FROM members WHERE nickname=${p.buyerNickname} LIMIT 1`)[0];
       if (b) buyerId = b.id; else buyerWarning = '구매자 닉네임과 일치하는 회원이 없습니다.';
     }
+    // 상태 전환을 먼저 조건부로 해서 연타 시 양도적립이 두 번 들어가지 않게 한다.
+    const upd = await sql`UPDATE orders SET transfer_status='양도완료', transfer_buyer_nickname=${p.buyerNickname || o.transfer_buyer_nickname}, transfer_buyer_member_id=${buyerId}
+                          WHERE id=${o.id} AND transfer_status=${o.transfer_status} RETURNING id`;
+    if (!upd.length) return fail('이미 처리된 주문입니다.');
     if (o.member_id) await addCredit(o.member_id, '양도적립', toNum(o.transfer_price), '양도완료 ' + o.order_no, o.order_no, 'admin');
-    await sql`UPDATE orders SET transfer_status='양도완료', transfer_buyer_nickname=${p.buyerNickname || o.transfer_buyer_nickname}, transfer_buyer_member_id=${buyerId} WHERE id=${o.id}`;
     return ok({ buyerWarning });
   },
 
@@ -566,9 +640,10 @@ const handlers = {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
     const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
     if (!o) return fail('주문을 찾을 수 없습니다.');
+    const upd = await sql`UPDATE orders SET transfer_status='양도중' WHERE id=${o.id} AND transfer_status='양도완료' RETURNING id`;
+    if (!upd.length) return fail('양도완료 상태인 주문이 아닙니다.');
     const reverted = toNum(o.transfer_price);
     if (o.member_id && reverted > 0) await addCredit(o.member_id, '차감', -reverted, '양도완료 취소 ' + o.order_no, o.order_no, 'admin');
-    await sql`UPDATE orders SET transfer_status='양도중' WHERE id=${o.id}`;
     return ok({ revertedAmount: reverted });
   },
 
@@ -590,8 +665,10 @@ const handlers = {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
     const r = (await sql`SELECT * FROM prepay_requests WHERE id=${toNum(p.rowIndex)} LIMIT 1`)[0];
     if (!r || r.status !== 'pending') return fail('처리할 수 없는 신청입니다.');
+    // pending→approved 를 먼저 조건부로 바꿔 승인 버튼 연타 시 적립금이 두 번 들어가지 않게 한다.
+    const upd = await sql`UPDATE prepay_requests SET status='approved', approved_at=now() WHERE id=${r.id} AND status='pending' RETURNING id`;
+    if (!upd.length) return fail('이미 처리된 신청입니다.');
     if (r.member_id) await addCredit(r.member_id, '선입금적립', toNum(r.amount), '선입금 승인', null, 'admin');
-    await sql`UPDATE prepay_requests SET status='approved', approved_at=now() WHERE id=${r.id}`;
     return ok({ amount: toNum(r.amount) });
   },
 
@@ -622,7 +699,8 @@ const handlers = {
     const existing = (await sql`SELECT * FROM products WHERE name=${lookup} LIMIT 1`)[0];
     const cost = (toNum(p.cnyPrice) && toNum(p.rate)) ? Math.round(toNum(p.cnyPrice) * toNum(p.rate)) : undefined;
     if (existing) {
-      await sql`UPDATE products SET name=${p.name}, price=${toNum(p.price)}, stock_qty=${p.qty != null ? toNum(p.qty) : existing.stock_qty},
+      // 수정 화면에는 재고 입력칸이 숨겨져 있고 qty=0 이 넘어오므로 재고는 건드리지 않는다(입출고관리에서 변경).
+      await sql`UPDATE products SET name=${p.name}, price=${toNum(p.price)},
                 full_box_units=${toNum(p.fullBoxUnits)}, loose_box_units=${toNum(p.looseBoxUnits)}, incoming_soon=${toBool(p.incomingSoon)},
                 is_event=${toBool(p.isEvent)}, is_new=${toBool(p.isNew)}, is_not_sample=${toBool(p.isNotSample)},
                 cost=${cost != null ? cost : existing.cost}, photo_url=${photoUrl != null ? photoUrl : existing.photo_url}, updated_at=now()
@@ -731,8 +809,11 @@ const handlers = {
 
   async setCumulativeBaseline(p) {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
-    const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} AND phone=${p.phone} LIMIT 1`)[0];
+    const m = (await sql`SELECT * FROM members WHERE nickname=${p.nickname} LIMIT 1`)[0];
     if (!m) return fail('회원을 찾을 수 없습니다.');
+    // 연락처는 선택 입력(확인용): 입력했을 때만 숫자만 비교
+    const digits = (v) => String(v || '').replace(/\D/g, '');
+    if (p.phone && digits(p.phone) !== digits(m.phone)) return fail('닉네임과 연락처가 일치하지 않습니다.');
     const amount = toNum(p.amount);
     await sql`UPDATE members SET cum_baseline=${amount}, cum_baseline_at=now() WHERE id=${m.id}`;
     return ok({ nickname: m.nickname, baseline: amount });
@@ -834,12 +915,12 @@ const handlers = {
   // ---------------- 대시보드/로그(관리자) ----------------
   async dashboardStats(p) {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
-    const today = (await sql`SELECT COALESCE(SUM(amount),0) AS a, COALESCE(SUM(profit),0) AS pf FROM sale_log WHERE created_at::date = now()::date`)[0];
-    const month = (await sql`SELECT COALESCE(SUM(amount),0) AS a, COALESCE(SUM(profit),0) AS pf FROM sale_log WHERE date_trunc('month', created_at) = date_trunc('month', now())`)[0];
+    const today = (await sql`SELECT COALESCE(SUM(amount),0) AS a, COALESCE(SUM(profit),0) AS pf FROM sale_log WHERE (created_at AT TIME ZONE 'Asia/Seoul')::date = (now() AT TIME ZONE 'Asia/Seoul')::date`)[0];
+    const month = (await sql`SELECT COALESCE(SUM(amount),0) AS a, COALESCE(SUM(profit),0) AS pf FROM sale_log WHERE date_trunc('month', created_at AT TIME ZONE 'Asia/Seoul') = date_trunc('month', now() AT TIME ZONE 'Asia/Seoul')`)[0];
     const low = (await sql`SELECT COUNT(*) AS c FROM products WHERE stock_qty <= safety_stock`)[0];
     const cnt = (await sql`SELECT COUNT(*) AS c FROM products`)[0];
     const inv = (await sql`SELECT COALESCE(SUM(stock_qty * cost),0) AS v FROM products`)[0];
-    const rate = (await sql`SELECT COALESCE(AVG(rate),0) AS r FROM stockin_log WHERE date_trunc('month', created_at) = date_trunc('month', now())`)[0];
+    const rate = (await sql`SELECT COALESCE(AVG(rate),0) AS r FROM stockin_log WHERE date_trunc('month', created_at AT TIME ZONE 'Asia/Seoul') = date_trunc('month', now() AT TIME ZONE 'Asia/Seoul')`)[0];
     return ok({ stats: { todayAmount: toNum(today.a), todayProfit: toNum(today.pf), monthAmount: toNum(month.a), monthProfit: toNum(month.pf),
       lowStockCount: toNum(low.c), totalProductCount: toNum(cnt.c), totalInventoryValue: Math.round(toNum(inv.v)), monthAvgRate: Number(toNum(rate.r).toFixed(2)) } });
   },

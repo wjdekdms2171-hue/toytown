@@ -125,7 +125,8 @@ document.getElementById("tabForgot").onclick = function () { showAuthTab("forgot
 function goNext() {
 var params = new URLSearchParams(location.search);
 var next = params.get("next");
-if (next) {
+// next 는 같은 사이트의 .html 파일명만 허용(javascript:, 외부 URL 로 이동 방지)
+if (next && /^[^:\/\\?#]+\.html$/.test(next)) {
 location.href = next;
 return;
 }
