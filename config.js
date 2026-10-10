@@ -279,15 +279,25 @@ function escapeHtmlCommon(s) {
   });
 }
 
+// 다른 기기에서 로그인/비밀번호 재설정하면 서버 토큰이 바뀌어 이 기기 세션은 무효가 된다.
+// 그때 서버가 "로그인이 필요합니다." 를 돌려주면 저장된 세션을 지우고 로그인 화면으로 보낸다.
+function handleAuthExpired_(res) {
+  if (res && res.ok === false && res.error === "로그인이 필요합니다." && getSession()) {
+    clearSession();
+    location.href = "login.html?next=" + encodeURIComponent(location.pathname.split("/").pop());
+  }
+  return res;
+}
+
 /** 로그인 세션 정보를 포함한 apiGet/apiPost 편의 함수 (인증 필요한 액션용) */
 async function apiGetAuth(action, params) {
   var s = getSession();
   var merged = Object.assign({}, params || {}, s ? { nickname: s.nickname, phone: s.phone, authToken: s.authToken } : {});
-  return apiGet(action, merged);
+  return handleAuthExpired_(await apiGet(action, merged));
 }
 
 async function apiPostAuth(body) {
   var s = getSession();
   var merged = Object.assign({}, body || {}, s ? { nickname: s.nickname, phone: s.phone, authToken: s.authToken } : {});
-  return apiPost(merged);
+  return handleAuthExpired_(await apiPost(merged));
 }
