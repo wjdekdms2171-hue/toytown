@@ -30,8 +30,9 @@ Vercel → **Add New… → Project → Import** → 위 GitHub 저장소 선택
 > (원하면 `db/schema.sql`·`db/seed.sql` 을 Neon SQL Editor에 수동 실행해도 됩니다.)
 
 ### 3-1) 사진 저장소(Vercel Blob) 연결
-프로젝트 → **Storage → Create Database → Blob** 선택 → 이 프로젝트에 연결하면
-`BLOB_READ_WRITE_TOKEN` 이 **자동 주입**됩니다. 연결 후 **Redeploy** 해야 적용됩니다.
+프로젝트 → **Storage → Create Database → Blob** 선택 → 접근 방식은 **Public** 으로 만들고 이 프로젝트에 연결하면
+`BLOB_STORE_ID`(또는 예전 방식의 `BLOB_READ_WRITE_TOKEN`)가 **자동 주입**됩니다. 연결 후 **Redeploy** 해야 적용됩니다.
+- 상품 사진은 손님 화면에 그대로 보여야 하므로 **Private 저장소는 쓸 수 없습니다.**
 - 연결되면 상품/양도 사진은 Blob 에 파일로 올라가고 DB에는 URL만 저장됩니다(상품 목록 응답이 가벼워짐).
 - 연결 전에는 예전처럼 DB에 base64 로 저장됩니다(사이트는 정상 동작). 사진이 많아지면
   상품 목록 응답이 Vercel 한도(4.5MB)를 넘어 안 뜰 수 있으니 꼭 연결하세요.
@@ -44,7 +45,7 @@ Vercel → **Add New… → Project → Import** → 위 GitHub 저장소 선택
 |------|-----|------|
 | `DATABASE_URL` | (Neon 연결 시 자동 설정) | Postgres 연결 문자열(pooled) |
 | `ADMIN_PASSCODE` | 관리자 **초기** 비밀번호 | **필수** — 첫 실행 때 한 번만 사용. 이후 변경은 관리자 페이지에서 |
-| `BLOB_READ_WRITE_TOKEN` | (Blob 연결 시 자동 설정) | 사진 저장소. 없으면 사진을 DB에 저장 |
+| `BLOB_STORE_ID` / `BLOB_READ_WRITE_TOKEN` | (Blob 연결 시 자동 설정) | 사진 저장소(Public). 없으면 사진을 DB에 저장 |
 | `RESEND_API_KEY` | [Resend](https://resend.com) API 키 | 관리자 로그인 잠금 경고 메일 발송용 |
 | `ADMIN_ALERT_EMAIL` | 경고 메일을 받을 주소 | Resend 가입 메일과 같아야 함(도메인 인증 전에는 본인 주소로만 발송 가능) |
 | `ALERT_FROM_EMAIL` | (선택) 발신 주소 | 기본 `onboarding@resend.dev`. 도메인 인증 후 변경 |
