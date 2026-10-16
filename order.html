@@ -351,7 +351,7 @@ renderProducts();
 /** photo_url 컬럼은 사진이 여러 장이면 쉼표로 이어붙여 저장된다 (관리자 상품등록에서 여러 장 업로드 지원).
  *  사진이 data URL("data:image/jpeg;base64,...")이라 주소 안에도 쉼표가 있으므로, 다음 주소가 시작되는 쉼표에서만 자른다. */
 function splitPhotoUrls(photoUrl) {
-return (photoUrl || "").split(/,(?=\s*(?:data:|https?:|\/))/).map(function (s) { return s.trim(); }).filter(Boolean);
+return (photoUrl || "").split(/,(?=\s*(?:data:|https?:))/).map(function (s) { return s.trim(); }).filter(Boolean);
 }
 
 function renderProductRow(p) {
