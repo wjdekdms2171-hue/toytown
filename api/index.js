@@ -24,7 +24,7 @@ const sql = _DB_URL
       throw new Error('DB가 아직 연결되지 않았습니다. Vercel 프로젝트의 Storage 탭에서 Neon(Postgres) DB를 생성하면 DATABASE_URL 이 자동 주입됩니다. 그 후 재배포하면 테이블은 자동 생성됩니다.');
     };
 
-// 관리자 비밀번호는 코드에 두지 않는다. 배포 시 Netlify 환경변수 ADMIN_PASSCODE 로 설정.
+// 관리자 비밀번호는 코드에 두지 않는다. 배포 시 Vercel 환경변수 ADMIN_PASSCODE 로 설정.
 // - isAdmin: 요청의 pass 를 env(ADMIN_PASSCODE) 평문과 비교하거나 DB 저장 해시와 대조.
 // - _adminHash: 첫 요청(ensureSchema) 때 admin_config 에서 로드되는 저장 해시
 //   (= env 값의 scrypt 해시, 암호화 저장). env 미설정 시 관리자 로그인은 비활성.

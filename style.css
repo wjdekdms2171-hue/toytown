@@ -736,8 +736,6 @@ button.ghost {
   box-shadow: 0 3px 10px rgba(0,0,0,0.22);
 }
 .social-youtube { background: #FF0000; color: #fff; }
-.social-kakao { background: #FEE500; color: #3C1E1E; }
-.social-naver { background: #03C75A; color: #fff; font-weight: bold; }
 
 /* ============ 주문하기: 맨 위로 이동 버튼 ============ */
 .scroll-top-btn {

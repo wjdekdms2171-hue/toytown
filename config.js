@@ -1,14 +1,8 @@
 // ============================================================
 // 인형 주문 사이트 공통 설정 파일
 // ============================================================
-// 2026-08 Cloudflare D1/Workers 전환: 기존 Apps Script(Google Sheets) 백엔드 대신
-// Cloudflare Worker + D1(SQL) 백엔드(monihouse-api)를 사용합니다. 앱스크립트는
-// 계정당 동시 실행 30개 제한이 있어 사람이 몰리면 느려지는 근본 원인이었는데,
-// D1은 이 제한이 없어 구조적으로 해결됩니다. 문제가 생기면 아래 API_URL을 다시
-// 예전 Apps Script "웹 앱" URL로 되돌리면 즉시 롤백됩니다(앱스크립트 배포는
-// 그대로 유지 중).
-// 토이타운 백엔드: 프론트와 같은 도메인의 Netlify Functions(/api)로 호출 → CORS 불필요.
-// netlify.toml 이 /api 를 /.netlify/functions/api 로 리다이렉트한다.
+// 토이타운 백엔드: 프론트와 같은 도메인의 Vercel Serverless Function(api/index.js → /api)
+// 으로 호출한다 → CORS 불필요.
 var API_URL = "/api";
 
 // ------------------------------------------------------------
@@ -93,18 +87,7 @@ function isConfigured() {
   return !!API_URL && (API_URL.indexOf("http") === 0 || API_URL.charAt(0) === "/");
 }
 
-// ------------------------------------------------------------
-// (구) Cloudflare 캐싱 프록시 - 더 이상 사용하지 않습니다.
-// - 예전에는 Apps Script(Google Sheets) 백엔드가 느려서, 순서표/양도/상품목록처럼
-//   "모두가 함께 보는" 조회성 데이터를 별도의 캐싱 프록시 Worker
-//   (monihouse-cache-proxy, 계속 예전 Apps Script를 바라봄)를 거쳐 받았습니다.
-// - D1 전환 이후에는 monihouse-api Worker 자체가 이미 충분히 빠르고, 주요 조회
-//   액션(products/queue)에는 자체 엣지 캐싱(8~15초 TTL)도 내장되어 있어 별도
-//   프록시가 필요 없습니다. 오히려 예전 프록시를 계속 쓰면 그 프록시가 여전히
-//   옛 Apps Script/Google Sheets 데이터를 보여주게 되어(더 이상 갱신되지 않는
-//   예전 데이터) 화면마다 서로 다른 소스를 보여주는 문제가 생기므로, 이제
-//   apiGetViaProxy도 항상 새 D1 Worker(API_URL)를 직접 호출하도록 통일합니다.
-// ------------------------------------------------------------
+// apiGetViaProxy: 예전 페이지 코드 호환용 별칭. 항상 API_URL 을 직접 호출한다.
 async function apiGetViaProxy(action, params) {
   return await apiGet(action, params);
 }
@@ -121,7 +104,7 @@ var CLIENT_CACHE_TTL_MS = 10000;
 
 function getClientCache(key) {
   try {
-    var raw = sessionStorage.getItem("mh_cache_" + key);
+    var raw = sessionStorage.getItem("tt_cache_" + key);
     if (!raw) return null;
     var obj = JSON.parse(raw);
     if (!obj || typeof obj.t !== "number" || !("v" in obj)) return null;
@@ -134,7 +117,7 @@ function getClientCache(key) {
 
 function setClientCache(key, value) {
   try {
-    sessionStorage.setItem("mh_cache_" + key, JSON.stringify({ t: Date.now(), v: value }));
+    sessionStorage.setItem("tt_cache_" + key, JSON.stringify({ t: Date.now(), v: value }));
   } catch (e) {
     // 사용 불가(프라이빗 모드 등) 시 조용히 무시
   }
@@ -149,7 +132,17 @@ function formatKRW(n) {
 // - 로그인/회원가입 성공 시 login.html에서 저장.
 // - 이후 모든 페이지는 이 값을 읽어 nickname/phone/authToken을 API 요청에 동봉합니다.
 // ------------------------------------------------------------
-var SESSION_KEY = "monihouse_session";
+var SESSION_KEY = "toytown_session";
+
+// 예전 저장 키(이전 사이트 이름)로 저장된 로그인 세션이 있으면 새 키로 옮긴다(재로그인 불필요).
+(function migrateLegacySessionKey() {
+  try {
+    var legacy = localStorage.getItem("monihouse_session");
+    if (legacy === null) return;
+    if (localStorage.getItem(SESSION_KEY) === null) localStorage.setItem(SESSION_KEY, legacy);
+    localStorage.removeItem("monihouse_session");
+  } catch (e) { /* 저장소 사용 불가 시 무시 */ }
+})();
 
 function getSession() {
   try {
