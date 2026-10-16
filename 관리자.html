@@ -412,14 +412,6 @@
 <script src="config.js"></script>
 <script>
 var ADMIN_SESSION_KEY = "toytown_admin_pass";
-// 예전 저장 키(이전 사이트 이름)로 저장된 관리자 로그인이 있으면 새 키로 옮긴다.
-try {
-var legacyAdminPass = localStorage.getItem("monihouse_admin_pass");
-if (legacyAdminPass !== null) {
-if (localStorage.getItem(ADMIN_SESSION_KEY) === null) localStorage.setItem(ADMIN_SESSION_KEY, legacyAdminPass);
-localStorage.removeItem("monihouse_admin_pass");
-}
-} catch (e) {}
 var adminPass = "";
 
 function escapeHtml(s) {

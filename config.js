@@ -134,16 +134,6 @@ function formatKRW(n) {
 // ------------------------------------------------------------
 var SESSION_KEY = "toytown_session";
 
-// 예전 저장 키(이전 사이트 이름)로 저장된 로그인 세션이 있으면 새 키로 옮긴다(재로그인 불필요).
-(function migrateLegacySessionKey() {
-  try {
-    var legacy = localStorage.getItem("monihouse_session");
-    if (legacy === null) return;
-    if (localStorage.getItem(SESSION_KEY) === null) localStorage.setItem(SESSION_KEY, legacy);
-    localStorage.removeItem("monihouse_session");
-  } catch (e) { /* 저장소 사용 불가 시 무시 */ }
-})();
-
 function getSession() {
   try {
     var raw = localStorage.getItem(SESSION_KEY);
