@@ -2,11 +2,6 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<!-- This site is hosted on Netlify. Anyone can build and deploy a site
-     like this one for free: https://netlify.new/?utm_campaign=ai-legible&utm_source=comment&utm_medium=referral&utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d
-     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
-<meta name="hosting-provider" content="Netlify">
-<meta name="netlify-deploy" content="https://netlify.new/?utm_campaign=ai-legible&amp;utm_source=meta&amp;utm_medium=referral&amp;utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>토이타운 - 관리자</title>
 <link rel="stylesheet" href="style.css">
@@ -41,7 +36,7 @@
 <div class="card" id="loginCard">
 <h2>관리자 로그인</h2>
 <label for="passInput">비밀번호</label>
-<input type="password" id="passInput" placeholder="Apps Script의 ADMIN_PASSCODE와 동일">
+<input type="password" id="passInput" placeholder="관리자 비밀번호">
 <button class="primary" id="loginBtn">확인</button>
 <div id="loginMsg"></div>
 </div>
@@ -134,6 +129,7 @@
 아래에서 기존 상품을 선택하면 정보가 자동으로 채워집니다. 내용을 수정한 뒤 등록하기를 누르면 갱신됩니다.
 새 상품을 등록하려면 "➕ 새 상품 등록"을 선택한 채로 정보를 입력하세요.
 </p>
+<div id="photoMigrateBox" class="msg info" style="display:none; margin-bottom:12px;"></div>
 
 <label for="regProductSearch">상품 선택 (입력하여 검색 가능, 예: ㅅ 입력 시 ㅅ포함 상품 리스트 표시)</label>
 <div class="autocomplete-wrap">
@@ -274,7 +270,7 @@
 <div class="card" id="inventoryCard" style="display:none;">
 <h2>입고 등록</h2>
 <p style="font-size:12px; color:#888; margin-top:-4px;">
-Cloudflare D1 전환 후에는 구글시트 "입고입력" 대신 여기서 입고를 등록합니다. 위안단가/적용환율을 입력하면
+여기서 입고를 등록합니다. 위안단가/적용환율을 입력하면
 재고관리의 원가(개당,평균)가 자동으로 이동평균 방식으로 갱신됩니다. 재고관리에 없는 제품명이면 새 상품으로 자동 등록됩니다.
 </p>
 <label for="stockInName">제품명 * (기존 상품명 또는 신규 제품명)</label>
@@ -433,7 +429,7 @@ Cloudflare D1 전환 후에는 구글시트 "입고입력" 대신 여기서 입�
 
 <script src="config.js"></script>
 <script>
-var ADMIN_SESSION_KEY = "monihouse_admin_pass";
+var ADMIN_SESSION_KEY = "toytown_admin_pass";
 var adminPass = "";
 
 function escapeHtml(s) {
@@ -807,7 +803,7 @@ document.getElementById(cardId).style.display = (k === key) ? "block" : "none";
 if (key === "progress") loadProgress();
 if (key === "transfer") loadTransferList();
 if (key === "prepay") loadPrepay();
-if (key === "register") loadAdminProducts();
+if (key === "register") { loadAdminProducts(); loadPhotoStorageStatus(); }
 if (key === "shipment") loadShipmentAdmin();
 if (key === "inventory") loadInventoryProducts();
 if (key === "proxy") { loadProxyProducts(); loadAllMembersForAutocomplete(); }
@@ -1562,6 +1558,46 @@ var compressedPhotos = []; // [{ base64, mime }, ...] - 아직 서버에 안 올
 var adminProducts = []; // productsAdmin 캐시
 var editingOriginalName = ""; // 기존 상품 수정 중이면 원래 이름 보관 (이름 변경 시 어떤 행을 갱신할지 판단)
 
+// ==================== 사진 저장소 이전 ====================
+// 예전 사진(DB에 직접 저장된 것)이 남아 있으면 안내 박스를 띄우고, 버튼으로 Blob 저장소로 옮긴다.
+async function loadPhotoStorageStatus() {
+var box = document.getElementById("photoMigrateBox");
+try {
+var res = await apiPost({ action: "photoStorageStatus", pass: adminPass });
+if (!res.ok || !res.remaining) { box.style.display = "none"; return; }
+box.style.display = "block";
+if (!res.blobEnabled) {
+box.innerHTML = "📷 예전 방식으로 저장된 사진 " + res.remaining + "건이 있습니다. " +
+"Vercel 프로젝트 Storage 탭에서 Blob 저장소를 연결하고 재배포하면 여기서 옮길 수 있습니다.";
+return;
+}
+box.innerHTML = "📷 예전 방식으로 저장된 사진 " + res.remaining + "건이 있습니다. 사진 저장소로 옮기면 상품 목록이 훨씬 가벼워집니다. " +
+'<button type="button" class="small primary" id="photoMigrateBtn" style="margin-left:6px;">사진 옮기기</button>';
+document.getElementById("photoMigrateBtn").onclick = runPhotoMigration;
+} catch (e) {
+box.style.display = "none";
+}
+}
+
+async function runPhotoMigration() {
+var box = document.getElementById("photoMigrateBox");
+box.innerHTML = "📷 사진 옮기는 중... (창을 닫지 말아주세요)";
+try {
+for (var guard = 0; guard < 500; guard++) {
+var res = await apiPost({ action: "migratePhotosToBlob", pass: adminPass });
+if (!res.ok) { box.innerHTML = "⚠ " + escapeHtml(res.error || "사진 옮기기에 실패했습니다."); return; }
+if (!res.remaining) break;
+if (!res.migrated) { box.innerHTML = "⚠ 일부 사진을 옮기지 못했습니다. 잠시 후 다시 시도해주세요. (남은 " + res.remaining + "건)"; return; }
+box.innerHTML = "📷 사진 옮기는 중... 남은 " + res.remaining + "건 (창을 닫지 말아주세요)";
+}
+box.innerHTML = "✅ 사진을 모두 저장소로 옮겼습니다.";
+loadAdminProducts();
+} catch (e) {
+box.innerHTML = "⚠ 네트워크 오류: " + escapeHtml(String(e.message || e)) + " — 버튼을 다시 눌러 이어서 옮길 수 있습니다.";
+setTimeout(loadPhotoStorageStatus, 3000);
+}
+}
+
 async function loadAdminProducts() {
 try {
 var res = await apiPost({ action: "productsAdmin", pass: adminPass });
@@ -1715,7 +1751,7 @@ document.getElementById("regCurrentStockNote").textContent =
 (p.isSample ? " ⚠ 재고 1개라 주문사이트에 샘플로 표시 중입니다. 실제 판매용이면 아래 체크박스를 켜주세요." : "");
 var photoWrap = document.getElementById("regCurrentPhotoWrap");
 // data URL 안에도 쉼표가 있으므로, 다음 주소가 시작되는 쉼표에서만 자른다.
-var existingPhotoUrls = (p.photoUrl || "").split(/,\s*(?=data:|https?:)/).map(function (s) { return s.trim(); }).filter(Boolean);
+var existingPhotoUrls = (p.photoUrl || "").split(/,(?=\s*(?:data:|https?:|\/))/).map(function (s) { return s.trim(); }).filter(Boolean);
 if (existingPhotoUrls.length) {
 document.getElementById("regCurrentPhotoStrip").innerHTML = existingPhotoUrls.map(function (url) {
 return '<div class="reg-photo-thumb-wrap"><img src="' + escapeHtml(url) + '"></div>';
@@ -1954,7 +1990,7 @@ el.appendChild(card);
 }
 
 
-// ==================== 입출고관리 (D1 전환용 신규: 구글시트 입고입력/판매입력 대체) ====================
+// ==================== 입출고관리 (입고 등록 / 오프라인 판매 등록) ====================
 var inventoryProducts = []; // products 캐시 (자동완성용)
 var inventoryProductsLoaded = false;
 

@@ -2,11 +2,6 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<!-- This site is hosted on Netlify. Anyone can build and deploy a site
-     like this one for free: https://netlify.new/?utm_campaign=ai-legible&utm_source=comment&utm_medium=referral&utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d
-     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
-<meta name="hosting-provider" content="Netlify">
-<meta name="netlify-deploy" content="https://netlify.new/?utm_campaign=ai-legible&amp;utm_source=meta&amp;utm_medium=referral&amp;utm_id=6c8d2bc3-b874-4e62-85db-af8b7cc4ea1d">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>토이타운 - 마이페이지</title>
 <link rel="stylesheet" href="style.css">
@@ -125,6 +120,7 @@ area.innerHTML = '<div class="msg error">조회하지 못했습니다: ' + escap
 function statusLabel(o) {
 if (o.transferStatus === "주문취소") return '<span class="transfer-tag" style="background:#B00020;">주문취소</span>';
 if (o.transferStatus === "양도중") return '<span class="transfer-tag">양도중</span>';
+if (o.transferStatus === "구매중") return '<span class="transfer-tag" style="background:#8E6FD8;">구매자 입금대기</span>';
 if (o.transferStatus === "양도완료") return '<span class="transfer-tag" style="background:#999;">양도완료</span>';
 if (o.transferStatus === "재뽑기완료") return '<span class="transfer-tag" style="background:#999;">재뽑기완료</span>';
 if (!o.confirmed) return '<span class="opened-tag">입금대기</span>';
@@ -473,7 +469,7 @@ area.innerHTML = '<div class="empty">적립금 내역이 없습니다.</div>';
 area.innerHTML = "";
 history.forEach(function (h) {
 var dt = h.datetime ? new Date(h.datetime).toLocaleString("ko-KR") : "";
-var isPlus = h.type === "적립";
+var isPlus = Number(h.amount) >= 0; // 서버 amount 는 부호 포함(사용/차감은 음수)
 var row = document.createElement("div");
 row.className = "credit-history-item";
 row.innerHTML =
@@ -481,7 +477,7 @@ row.innerHTML =
 '<div>' + escapeHtml(h.type || "") + (h.orderNo ? ' · 주문번호 ' + escapeHtml(String(h.orderNo)) : '') + '</div>' +
 '<div class="ch-note">' + escapeHtml(dt) + (h.note ? ' · ' + escapeHtml(h.note) : '') + '</div>' +
 '</div>' +
-'<div class="ch-amount ' + (isPlus ? "plus" : "minus") + '">' + (isPlus ? "+" : "-") + formatKRW(h.amount) + '</div>';
+'<div class="ch-amount ' + (isPlus ? "plus" : "minus") + '">' + (isPlus ? "+" : "-") + formatKRW(Math.abs(Number(h.amount) || 0)) + '</div>';
 area.appendChild(row);
 });
 }

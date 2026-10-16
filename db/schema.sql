@@ -1,8 +1,8 @@
 -- ============================================================
 -- 토이타운(Toytown) 백엔드 데이터베이스 스키마 (PostgreSQL)
 -- ============================================================
--- 원본(monihouse) Cloudflare D1(SQLite) 백엔드를 프론트엔드 API 호출로부터
--- 역설계하여 재구성한 신규 스키마입니다. 원본 데이터와 완전히 분리된 새 DB.
+-- 프론트엔드 API 호출 규격에 맞춰 구성한 스키마입니다.
+-- (실서비스는 api/index.js 의 ensureSchema 가 첫 요청 때 자동 생성하므로 참고용)
 --
 -- 적용:  psql "$DATABASE_URL" -f db/schema.sql
 -- (Vercel Postgres / Neon / Supabase 등 Postgres 콘솔 Query 탭에 붙여넣어도 됨)

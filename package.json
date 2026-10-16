@@ -2,14 +2,15 @@
   "name": "toytown",
   "version": "1.0.0",
   "private": true,
-  "description": "토이타운 - 인형 주문 사이트 (정적 프론트엔드 + Netlify Functions + Neon Postgres)",
+  "description": "토이타운 - 인형 주문 사이트 (정적 프론트엔드 + Vercel Serverless Function + Neon Postgres)",
   "scripts": {
-    "dev": "netlify dev"
+    "dev": "vercel dev"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "dependencies": {
-    "@neondatabase/serverless": "^0.10.4"
+    "@neondatabase/serverless": "^0.10.4",
+    "@vercel/blob": "2.8.0"
   }
 }
