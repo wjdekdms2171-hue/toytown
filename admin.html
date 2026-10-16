@@ -2822,6 +2822,27 @@ document.getElementById("inventoryFullSearch").addEventListener("input", renderI
 document.getElementById("inventoryFullSort").addEventListener("change", renderInventoryFull);
 document.getElementById("inventoryFullLowOnly").addEventListener("change", renderInventoryFull);
 
+// photo_url 은 여러 장을 쉼표로 이어 저장한다. data URL 안에도 쉼표가 있으므로 다음 주소가 시작되는 쉼표에서만 자른다.
+function splitProductPhotoUrls(photoUrl) {
+return (photoUrl || "").split(/,(?=\s*(?:data:|https?:|\/))/).map(function (s) { return s.trim(); }).filter(Boolean);
+}
+
+// 상품 사진 크게 보기 (전체 재고현황 썸네일 클릭)
+function openPhotoViewer(name, urls) {
+var ov = document.getElementById("photoViewer");
+if (!ov) {
+ov = document.createElement("div");
+ov.id = "photoViewer";
+ov.className = "photo-viewer";
+ov.addEventListener("click", function (e) { if (e.target === ov || e.target.closest(".photo-viewer-close")) ov.style.display = "none"; });
+document.body.appendChild(ov);
+}
+ov.innerHTML = '<div class="photo-viewer-box"><div class="photo-viewer-head"><b>' + escapeHtml(name) + '</b>' +
+'<button type="button" class="small ghost photo-viewer-close">닫기</button></div>' +
+'<div class="photo-viewer-list">' + urls.map(function (u) { return '<img src="' + escapeHtml(u) + '" alt="">'; }).join("") + '</div></div>';
+ov.style.display = "flex";
+}
+
 function renderInventoryFull() {
 var el = document.getElementById("inventoryFullBody");
 var q = document.getElementById("inventoryFullSearch").value.trim().toLowerCase();
@@ -2852,8 +2873,13 @@ var incomingCell = '<div class="incoming-soon-wrap" data-name="' + escapeHtml(p.
 : '<button type="button" class="small ghost incoming-soon-toggle-btn" data-current="0" style="padding:1px 6px; font-size:10px;">입고예정으로 표시</button>') +
 '<div class="incoming-soon-msg" style="font-size:10px; color:#C62828;"></div>' +
 '</div>';
+var photos = splitProductPhotoUrls(p.photoUrl);
+var thumb = photos.length
+? '<img class="inv-thumb" src="' + escapeHtml(photos[0]) + '" alt="" loading="lazy" data-name="' + escapeHtml(p.name) + '" title="사진 크게 보기">' +
+(photos.length > 1 ? '<span class="inv-thumb-count">+' + (photos.length - 1) + '</span>' : '')
+: '<span class="inv-thumb inv-thumb-empty" title="사진 없음">📷</span>';
 return '<tr class="' + (p.lowStock ? "low-stock" : "") + '">' +
-'<td>' + escapeHtml(p.name) + '</td>' +
+'<td><span class="inv-name-cell">' + thumb + '<span>' + escapeHtml(p.name) + '</span></span></td>' +
 '<td class="stock-cell" data-name="' + escapeHtml(p.name) + '" data-stock="' + p.stockQty + '">' +
 '<span class="stock-view-wrap"><span class="stock-view-num">' + p.stockQty + '</span> ' +
 '<button type="button" class="small ghost stock-edit-btn" style="padding:2px 6px; font-size:11px;">✎ 수정</button></span>' +
@@ -2876,6 +2902,12 @@ el.innerHTML =
 
 // 전체재고현황: 재고 수량 인라인 수정 (이벤트 위임 - 표가 새로 렌더링될 때마다 다시 붙일 필요 없음)
 document.getElementById("inventoryFullBody").addEventListener("click", function (e) {
+var thumbImg = e.target.closest("img.inv-thumb");
+if (thumbImg) {
+var prod = inventoryFullCache.find(function (x) { return x.name === thumbImg.getAttribute("data-name"); });
+if (prod) openPhotoViewer(prod.name, splitProductPhotoUrls(prod.photoUrl));
+return;
+}
 var editBtn = e.target.closest(".stock-edit-btn");
 if (editBtn) {
 var td = editBtn.closest(".stock-cell");
