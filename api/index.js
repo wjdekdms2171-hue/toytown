@@ -1118,9 +1118,17 @@ const handlers = {
   // ---------------- 사진 저장소 이전(관리자) ----------------
   async photoStorageStatus(p) {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
-    const a = (await sql`SELECT COUNT(*) AS c FROM products WHERE photo_url LIKE '%data:%'`)[0];
+    const a = (await sql`SELECT COUNT(*) FILTER (WHERE photo_url LIKE '%data:%') AS legacy,
+                                COUNT(*) FILTER (WHERE photo_url LIKE '%blob.vercel-storage.com%') AS stored,
+                                COUNT(*) FILTER (WHERE COALESCE(photo_url, '') <> '') AS with_photo
+                         FROM products`)[0];
     const b = (await sql`SELECT COUNT(*) AS c FROM orders WHERE transfer_photo_url LIKE 'data:%'`)[0];
-    return ok({ blobEnabled: blobEnabled(), remaining: toNum(a.c) + toNum(b.c) });
+    return ok({
+      blobEnabled: blobEnabled(),
+      remaining: toNum(a.legacy) + toNum(b.c),
+      productsWithPhoto: toNum(a.with_photo),
+      productsInStorage: toNum(a.stored),
+    });
   },
 
   // DB에 data URL 로 들어있는 기존 사진을 Blob 으로 옮긴다. 함수 실행시간(10초) 안에 끝나도록

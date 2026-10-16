@@ -1559,23 +1559,30 @@ var adminProducts = []; // productsAdmin 캐시
 var editingOriginalName = ""; // 기존 상품 수정 중이면 원래 이름 보관 (이름 변경 시 어떤 행을 갱신할지 판단)
 
 // ==================== 사진 저장소 이전 ====================
-// 예전 사진(DB에 직접 저장된 것)이 남아 있으면 안내 박스를 띄우고, 버튼으로 Blob 저장소로 옮긴다.
+// 사진 저장소 상태를 항상 보여준다. 예전 사진(DB에 직접 저장된 것)이 남아 있으면 버튼으로 Blob 저장소로 옮긴다.
 async function loadPhotoStorageStatus() {
 var box = document.getElementById("photoMigrateBox");
+box.style.display = "block";
+box.innerHTML = "📷 사진 저장소 상태 확인 중...";
 try {
 var res = await apiPost({ action: "photoStorageStatus", pass: adminPass });
-if (!res.ok || !res.remaining) { box.style.display = "none"; return; }
-box.style.display = "block";
+if (!res.ok) { box.innerHTML = "⚠ 사진 저장소 상태를 확인하지 못했습니다: " + escapeHtml(res.error || "알 수 없는 오류"); return; }
+var summary = "사진 있는 상품 " + (res.productsWithPhoto || 0) + "개 (저장소에 저장됨 " + (res.productsInStorage || 0) + "개)";
 if (!res.blobEnabled) {
-box.innerHTML = "📷 예전 방식으로 저장된 사진 " + res.remaining + "건이 있습니다. " +
-"Vercel 프로젝트 Storage 탭에서 Blob 저장소를 연결하고 재배포하면 여기서 옮길 수 있습니다.";
+box.innerHTML = "📷 사진 저장소(Blob)가 아직 이 배포에 연결되지 않았습니다. " +
+"Vercel 프로젝트 Storage 탭에서 Blob 을 연결한 뒤 <b>Redeploy</b> 해주세요. (" + summary +
+(res.remaining ? ", 옮길 예전 사진 " + res.remaining + "건" : "") + ")";
 return;
 }
-box.innerHTML = "📷 예전 방식으로 저장된 사진 " + res.remaining + "건이 있습니다. 사진 저장소로 옮기면 상품 목록이 훨씬 가벼워집니다. " +
+if (!res.remaining) {
+box.innerHTML = "✅ 사진 저장소 연결됨 · 옮길 예전 사진이 없습니다. 새로 올리는 사진은 저장소에 저장됩니다. (" + summary + ")";
+return;
+}
+box.innerHTML = "📷 예전 방식으로 저장된 사진 " + res.remaining + "건이 있습니다. 사진 저장소로 옮기면 상품 목록이 훨씬 가벼워집니다. (" + summary + ") " +
 '<button type="button" class="small primary" id="photoMigrateBtn" style="margin-left:6px;">사진 옮기기</button>';
 document.getElementById("photoMigrateBtn").onclick = runPhotoMigration;
 } catch (e) {
-box.style.display = "none";
+box.innerHTML = "⚠ 사진 저장소 상태를 확인하지 못했습니다 (네트워크 오류): " + escapeHtml(String(e.message || e)) + " — 탭을 다시 눌러 재시도할 수 있습니다.";
 }
 }
 
