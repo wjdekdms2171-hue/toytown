@@ -25,10 +25,10 @@
 // next 파라미터 없이 login.html로 보내서 로그인 후 "어디로 갈지" 고를 수 있게 한다.
 // (next를 주면 주문하기 상품목록이 로그인 직후 바로 무겁게 로딩되어버리기 때문)
 var s = getSession();
-location.replace(s ? "주문하기.html" : "login.html");
+location.replace(s ? "order" : "login");
 </script>
 </head>
 <body>
-<p>페이지를 이동 중입니다... 자동으로 이동하지 않으면 <a href="주문하기.html">여기를 눌러주세요</a>.</p>
+<p>페이지를 이동 중입니다... 자동으로 이동하지 않으면 <a href="order">여기를 눌러주세요</a>.</p>
 </body>
 </html>

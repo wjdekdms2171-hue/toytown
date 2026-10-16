@@ -43,8 +43,23 @@ Vercel → **Add New… → Project → Import** → 위 GitHub 저장소 선택
 | 변수 | 값 | 비고 |
 |------|-----|------|
 | `DATABASE_URL` | (Neon 연결 시 자동 설정) | Postgres 연결 문자열(pooled) |
-| `ADMIN_PASSCODE` | 관리자 비밀번호 | **필수** — 미설정 시 관리자 로그인 비활성 |
+| `ADMIN_PASSCODE` | 관리자 **초기** 비밀번호 | **필수** — 첫 실행 때 한 번만 사용. 이후 변경은 관리자 페이지에서 |
 | `BLOB_READ_WRITE_TOKEN` | (Blob 연결 시 자동 설정) | 사진 저장소. 없으면 사진을 DB에 저장 |
+| `RESEND_API_KEY` | [Resend](https://resend.com) API 키 | 관리자 로그인 잠금 경고 메일 발송용 |
+| `ADMIN_ALERT_EMAIL` | 경고 메일을 받을 주소 | Resend 가입 메일과 같아야 함(도메인 인증 전에는 본인 주소로만 발송 가능) |
+| `ALERT_FROM_EMAIL` | (선택) 발신 주소 | 기본 `onboarding@resend.dev`. 도메인 인증 후 변경 |
+| `SITE_URL` | (선택) 사이트 주소 | 메일의 잠금 풀기 링크에 사용. 기본은 Vercel 운영 도메인 |
+
+#### 관리자 비밀번호 변경
+- 관리자 페이지 로그인 → 우측 상단 **비밀번호 변경**. 바로 적용되며 재배포가 필요 없습니다.
+- 한 번 저장된 뒤에는 `ADMIN_PASSCODE` 환경변수를 바꿔도 비밀번호가 바뀌지 않습니다.
+- 비밀번호를 잊었을 때: Neon SQL Editor 에서 `DELETE FROM admin_config WHERE key = 'ADMIN_PASS_HASH';` 실행 후 **Redeploy** → `ADMIN_PASSCODE` 값으로 초기화됩니다.
+
+#### 관리자 로그인 잠금
+- 관리자 비밀번호를 **5회 연속** 틀리면 관리자 로그인이 잠기고 `ADMIN_ALERT_EMAIL` 로 보안 경고 메일이 발송됩니다.
+- 잠긴 동안에는 올바른 비밀번호로도 로그인할 수 없고, 메일의 **잠금 풀기** 버튼을 눌러야 풀립니다.
+- `RESEND_API_KEY`/`ADMIN_ALERT_EMAIL` 이 없거나 메일 발송에 실패한 경우에는 30분 뒤 자동으로 풀립니다.
+- 메일을 못 받아 풀 수 없을 때: Neon SQL Editor 에서 `DELETE FROM admin_config WHERE key IN ('ADMIN_FAIL_COUNT','ADMIN_LOCK');`
 
 ### 5) 배포
 저장소에 push 하면 자동 재배포됩니다(또는 대시보드에서 **Redeploy**).
@@ -64,7 +79,7 @@ npx vercel dev   # 프론트 + /api 함수 + 환경변수 로컬 실행
 ## 사용법
 
 - **첫 계정**: 로그인 페이지(`login.html`)의 **회원가입**으로 만드세요. (시드된 계정 없음 — 비밀번호는 서버에서 해시 저장)
-- **관리자**: `관리자.html` 접속 → `ADMIN_PASSCODE` 입력. (계정별 로그인이 아니라 단일 공용 패스코드 방식)
+- **관리자**: `/admin` 접속 → `ADMIN_PASSCODE` 입력. (계정별 로그인이 아니라 단일 공용 패스코드 방식)
 - **입금 계좌 안내**: `config.js` 의 `BANK_INFO` 에서 수정.
 
 ---

@@ -1114,7 +1114,7 @@ table.data-table tr.low-stock td:first-child { color: #E65100; font-weight: bold
 
 /* ============ 관리자 페이지: PC에서 작업하는 화면이므로 넓게 표시 ============
    (다른 페이지는 대부분 모바일에서 보므로 공용 .wrap/nav.tabs의 640px 제한은 그대로 두고,
-    관리자.html의 <body class="admin-page">에만 적용되도록 범위를 좁혔다) */
+    admin.html의 <body class="admin-page">에만 적용되도록 범위를 좁혔다) */
 body.admin-page .wrap {
   max-width: 1400px;
 }
