@@ -59,11 +59,13 @@ function newToken() { return crypto.randomBytes(24).toString('hex'); }
 
 // ---------- 사진 저장소(Vercel Blob) ----------
 // 사진을 base64 data URL 로 DB에 넣으면 상품 목록 응답이 커져서 Vercel 응답 한도(4.5MB)에
-// 걸린다. Vercel Blob 저장소가 연결돼 있으면(BLOB_READ_WRITE_TOKEN 자동 주입) 파일로 올리고
-// DB에는 URL만 저장한다. 아직 연결 전이면 사이트가 멈추지 않도록 예전처럼 data URL 로 저장한다.
+// 걸린다. Vercel Blob 저장소가 연결돼 있으면 파일로 올리고 DB에는 URL만 저장한다.
+// 아직 연결 전이면 사이트가 멈추지 않도록 예전처럼 data URL 로 저장한다.
+// 연결 시 Vercel 이 주입하는 값은 BLOB_STORE_ID(OIDC 방식, 최근 기본) 또는 BLOB_READ_WRITE_TOKEN(예전 방식)이다.
+// 상품 사진은 손님 화면에 바로 보여야 하므로 저장소는 Public 으로 만들어야 한다.
 let _blobLib = null;
 function blobLib() { if (!_blobLib) _blobLib = require('@vercel/blob'); return _blobLib; }
-function blobEnabled() { return !!process.env.BLOB_READ_WRITE_TOKEN; }
+function blobEnabled() { return !!(process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN); }
 const PHOTO_MIMES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 const BLOB_URL_RE = /^https:\/\/[^/]+\.blob\.vercel-storage\.com\//;
 
@@ -1118,9 +1120,17 @@ const handlers = {
   // ---------------- 사진 저장소 이전(관리자) ----------------
   async photoStorageStatus(p) {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
-    const a = (await sql`SELECT COUNT(*) AS c FROM products WHERE photo_url LIKE '%data:%'`)[0];
+    const a = (await sql`SELECT COUNT(*) FILTER (WHERE photo_url LIKE '%data:%') AS legacy,
+                                COUNT(*) FILTER (WHERE photo_url LIKE '%blob.vercel-storage.com%') AS stored,
+                                COUNT(*) FILTER (WHERE COALESCE(photo_url, '') <> '') AS with_photo
+                         FROM products`)[0];
     const b = (await sql`SELECT COUNT(*) AS c FROM orders WHERE transfer_photo_url LIKE 'data:%'`)[0];
-    return ok({ blobEnabled: blobEnabled(), remaining: toNum(a.c) + toNum(b.c) });
+    return ok({
+      blobEnabled: blobEnabled(),
+      remaining: toNum(a.legacy) + toNum(b.c),
+      productsWithPhoto: toNum(a.with_photo),
+      productsInStorage: toNum(a.stored),
+    });
   },
 
   // DB에 data URL 로 들어있는 기존 사진을 Blob 으로 옮긴다. 함수 실행시간(10초) 안에 끝나도록
