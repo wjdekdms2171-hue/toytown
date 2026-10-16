@@ -1570,7 +1570,7 @@ if (!res.ok) { box.innerHTML = "⚠ 사진 저장소 상태를 확인하지 못�
 var summary = "사진 있는 상품 " + (res.productsWithPhoto || 0) + "개 (저장소에 저장됨 " + (res.productsInStorage || 0) + "개)";
 if (!res.blobEnabled) {
 box.innerHTML = "📷 사진 저장소(Blob)가 아직 이 배포에 연결되지 않았습니다. " +
-"Vercel 프로젝트 Storage 탭에서 Blob 을 연결한 뒤 <b>Redeploy</b> 해주세요. (" + summary +
+"Vercel 프로젝트 Storage 탭에서 <b>Public</b> Blob 저장소를 이 프로젝트에 연결한 뒤 <b>Redeploy</b> 해주세요. (" + summary +
 (res.remaining ? ", 옮길 예전 사진 " + res.remaining + "건" : "") + ")";
 return;
 }

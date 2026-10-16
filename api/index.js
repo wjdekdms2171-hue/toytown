@@ -59,11 +59,13 @@ function newToken() { return crypto.randomBytes(24).toString('hex'); }
 
 // ---------- 사진 저장소(Vercel Blob) ----------
 // 사진을 base64 data URL 로 DB에 넣으면 상품 목록 응답이 커져서 Vercel 응답 한도(4.5MB)에
-// 걸린다. Vercel Blob 저장소가 연결돼 있으면(BLOB_READ_WRITE_TOKEN 자동 주입) 파일로 올리고
-// DB에는 URL만 저장한다. 아직 연결 전이면 사이트가 멈추지 않도록 예전처럼 data URL 로 저장한다.
+// 걸린다. Vercel Blob 저장소가 연결돼 있으면 파일로 올리고 DB에는 URL만 저장한다.
+// 아직 연결 전이면 사이트가 멈추지 않도록 예전처럼 data URL 로 저장한다.
+// 연결 시 Vercel 이 주입하는 값은 BLOB_STORE_ID(OIDC 방식, 최근 기본) 또는 BLOB_READ_WRITE_TOKEN(예전 방식)이다.
+// 상품 사진은 손님 화면에 바로 보여야 하므로 저장소는 Public 으로 만들어야 한다.
 let _blobLib = null;
 function blobLib() { if (!_blobLib) _blobLib = require('@vercel/blob'); return _blobLib; }
-function blobEnabled() { return !!process.env.BLOB_READ_WRITE_TOKEN; }
+function blobEnabled() { return !!(process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN); }
 const PHOTO_MIMES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 const BLOB_URL_RE = /^https:\/\/[^/]+\.blob\.vercel-storage\.com\//;
 
