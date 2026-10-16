@@ -116,6 +116,7 @@
 아래에서 기존 상품을 선택하면 정보가 자동으로 채워집니다. 내용을 수정한 뒤 등록하기를 누르면 갱신됩니다.
 새 상품을 등록하려면 "➕ 새 상품 등록"을 선택한 채로 정보를 입력하세요.
 </p>
+<div id="photoMigrateBox" class="msg info" style="display:none; margin-bottom:12px;"></div>
 
 <label for="regProductSearch">상품 선택 (입력하여 검색 가능, 예: ㅅ 입력 시 ㅅ포함 상품 리스트 표시)</label>
 <div class="autocomplete-wrap">
@@ -716,7 +717,7 @@ document.getElementById(cardId).style.display = (k === key) ? "block" : "none";
 if (key === "progress") loadProgress();
 if (key === "transfer") loadTransferList();
 if (key === "prepay") loadPrepay();
-if (key === "register") loadAdminProducts();
+if (key === "register") { loadAdminProducts(); loadPhotoStorageStatus(); }
 if (key === "shipment") loadShipmentAdmin();
 if (key === "inventory") loadInventoryProducts();
 if (key === "proxy") { loadProxyProducts(); loadAllMembersForAutocomplete(); }
@@ -1470,6 +1471,46 @@ el.appendChild(card);
 var compressedPhotos = []; // [{ base64, mime }, ...] - 아직 서버에 안 올라간, 새로 고른 사진들
 var adminProducts = []; // productsAdmin 캐시
 var editingOriginalName = ""; // 기존 상품 수정 중이면 원래 이름 보관 (이름 변경 시 어떤 행을 갱신할지 판단)
+
+// ==================== 사진 저장소 이전 ====================
+// 예전 사진(DB에 직접 저장된 것)이 남아 있으면 안내 박스를 띄우고, 버튼으로 Blob 저장소로 옮긴다.
+async function loadPhotoStorageStatus() {
+var box = document.getElementById("photoMigrateBox");
+try {
+var res = await apiPost({ action: "photoStorageStatus", pass: adminPass });
+if (!res.ok || !res.remaining) { box.style.display = "none"; return; }
+box.style.display = "block";
+if (!res.blobEnabled) {
+box.innerHTML = "📷 예전 방식으로 저장된 사진 " + res.remaining + "건이 있습니다. " +
+"Vercel 프로젝트 Storage 탭에서 Blob 저장소를 연결하고 재배포하면 여기서 옮길 수 있습니다.";
+return;
+}
+box.innerHTML = "📷 예전 방식으로 저장된 사진 " + res.remaining + "건이 있습니다. 사진 저장소로 옮기면 상품 목록이 훨씬 가벼워집니다. " +
+'<button type="button" class="small primary" id="photoMigrateBtn" style="margin-left:6px;">사진 옮기기</button>';
+document.getElementById("photoMigrateBtn").onclick = runPhotoMigration;
+} catch (e) {
+box.style.display = "none";
+}
+}
+
+async function runPhotoMigration() {
+var box = document.getElementById("photoMigrateBox");
+box.innerHTML = "📷 사진 옮기는 중... (창을 닫지 말아주세요)";
+try {
+for (var guard = 0; guard < 500; guard++) {
+var res = await apiPost({ action: "migratePhotosToBlob", pass: adminPass });
+if (!res.ok) { box.innerHTML = "⚠ " + escapeHtml(res.error || "사진 옮기기에 실패했습니다."); return; }
+if (!res.remaining) break;
+if (!res.migrated) { box.innerHTML = "⚠ 일부 사진을 옮기지 못했습니다. 잠시 후 다시 시도해주세요. (남은 " + res.remaining + "건)"; return; }
+box.innerHTML = "📷 사진 옮기는 중... 남은 " + res.remaining + "건 (창을 닫지 말아주세요)";
+}
+box.innerHTML = "✅ 사진을 모두 저장소로 옮겼습니다.";
+loadAdminProducts();
+} catch (e) {
+box.innerHTML = "⚠ 네트워크 오류: " + escapeHtml(String(e.message || e)) + " — 버튼을 다시 눌러 이어서 옮길 수 있습니다.";
+setTimeout(loadPhotoStorageStatus, 3000);
+}
+}
 
 async function loadAdminProducts() {
 try {

@@ -56,6 +56,42 @@ function verifyPassword(pw, stored) {
 }
 function newToken() { return crypto.randomBytes(24).toString('hex'); }
 
+// ---------- 사진 저장소(Vercel Blob) ----------
+// 사진을 base64 data URL 로 DB에 넣으면 상품 목록 응답이 커져서 Vercel 응답 한도(4.5MB)에
+// 걸린다. Vercel Blob 저장소가 연결돼 있으면(BLOB_READ_WRITE_TOKEN 자동 주입) 파일로 올리고
+// DB에는 URL만 저장한다. 아직 연결 전이면 사이트가 멈추지 않도록 예전처럼 data URL 로 저장한다.
+let _blobLib = null;
+function blobLib() { if (!_blobLib) _blobLib = require('@vercel/blob'); return _blobLib; }
+function blobEnabled() { return !!process.env.BLOB_READ_WRITE_TOKEN; }
+const PHOTO_MIMES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+const BLOB_URL_RE = /^https:\/\/[^/]+\.blob\.vercel-storage\.com\//;
+
+// 여러 장은 콤마로 이어 저장한다. data URL 안에도 콤마가 있으므로 다음 URL 시작 지점에서만 자른다.
+function splitPhotoUrls(v) {
+  return String(v || '').split(/,(?=\s*(?:data:|https?:|\/))/).map((x) => x.trim()).filter(Boolean);
+}
+
+async function storePhoto(base64, mime, folder) {
+  if (!PHOTO_MIMES[mime]) mime = 'image/jpeg';
+  if (!blobEnabled()) return 'data:' + mime + ';base64,' + base64;
+  const r = await blobLib().put(folder + '/photo.' + PHOTO_MIMES[mime], Buffer.from(String(base64), 'base64'),
+    { access: 'public', contentType: mime, addRandomSuffix: true });
+  return r.url;
+}
+
+async function storeDataUrl(url, folder) {
+  const mt = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+  if (!mt) return url;
+  return storePhoto(mt[2], mt[1], folder);
+}
+
+// 교체/삭제된 사진 파일 정리. 실패해도 본 작업은 이미 끝났으므로 조용히 넘어간다.
+async function deleteBlobPhotos(urls) {
+  const targets = urls.filter((u) => BLOB_URL_RE.test(u));
+  if (!targets.length || !blobEnabled()) return;
+  try { await blobLib().del(targets); } catch (e) { console.warn('blob 삭제 실패', e && e.message); }
+}
+
 function genOrderNo() {
   const d = new Date();
   const p = (n, w) => String(n).padStart(w || 2, '0');
@@ -374,8 +410,9 @@ const handlers = {
     if (!m) return fail('로그인이 필요합니다.');
     const o = (await sql`SELECT * FROM orders WHERE order_no=${p.orderNo} AND member_id=${m.id} LIMIT 1`)[0];
     if (!o) return fail('주문을 찾을 수 없습니다.');
-    const url = p.photoBase64 ? ('data:' + (p.photoMime || 'image/jpeg') + ';base64,' + p.photoBase64) : null;
+    const url = p.photoBase64 ? await storePhoto(p.photoBase64, p.photoMime, 'transfers') : null;
     await sql`UPDATE orders SET transfer_photo_url=${url} WHERE id=${o.id}`;
+    if (o.transfer_photo_url && o.transfer_photo_url !== url) await deleteBlobPhotos([o.transfer_photo_url]);
     return ok({ photoUrl: url });
   },
 
@@ -649,8 +686,11 @@ const handlers = {
 
   async adminUploadTransferPhoto(p) {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
-    const url = p.photoBase64 ? ('data:' + (p.photoMime || 'image/jpeg') + ';base64,' + p.photoBase64) : null;
-    await sql`UPDATE orders SET transfer_photo_url=${url} WHERE order_no=${p.orderNo}`;
+    const o = (await sql`SELECT id, transfer_photo_url FROM orders WHERE order_no=${p.orderNo} LIMIT 1`)[0];
+    if (!o) return fail('주문을 찾을 수 없습니다.');
+    const url = p.photoBase64 ? await storePhoto(p.photoBase64, p.photoMime, 'transfers') : null;
+    await sql`UPDATE orders SET transfer_photo_url=${url} WHERE id=${o.id}`;
+    if (o.transfer_photo_url && o.transfer_photo_url !== url) await deleteBlobPhotos([o.transfer_photo_url]);
     return ok({ photoUrl: url });
   },
 
@@ -693,7 +733,7 @@ const handlers = {
   async registerProduct(p) {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
     const photoUrl = Array.isArray(p.photos) && p.photos.length
-      ? p.photos.map((ph) => 'data:' + (ph.mime || 'image/jpeg') + ';base64,' + ph.base64).join(',')
+      ? (await Promise.all(p.photos.map((ph) => storePhoto(ph.base64, ph.mime, 'products')))).join(',')
       : null;
     const lookup = p.originalName || p.name;
     const existing = (await sql`SELECT * FROM products WHERE name=${lookup} LIMIT 1`)[0];
@@ -705,6 +745,7 @@ const handlers = {
                 is_event=${toBool(p.isEvent)}, is_new=${toBool(p.isNew)}, is_not_sample=${toBool(p.isNotSample)},
                 cost=${cost != null ? cost : existing.cost}, photo_url=${photoUrl != null ? photoUrl : existing.photo_url}, updated_at=now()
                 WHERE id=${existing.id}`;
+      if (photoUrl != null && existing.photo_url) await deleteBlobPhotos(splitPhotoUrls(existing.photo_url));
       return ok({ isNewProduct: false });
     }
     await sql`INSERT INTO products (name, price, stock_qty, full_box_units, loose_box_units, incoming_soon, is_event, is_new, is_not_sample, cost, photo_url)
@@ -715,7 +756,7 @@ const handlers = {
 
   async deleteProduct(p) {
     if (!isAdmin(p)) return fail('관리자 인증 실패');
-    const prod = (await sql`SELECT id FROM products WHERE name=${p.name} LIMIT 1`)[0];
+    const prod = (await sql`SELECT id, photo_url FROM products WHERE name=${p.name} LIMIT 1`)[0];
     if (!prod) return ok();
     // 주문/판매/입고 기록이 product_id 로 상품을 참조하면 FK 위반으로 DELETE 가 실패한다.
     // 기록에는 상품명이 따로 저장돼 있으므로 참조만 끊고(NULL) 상품을 지운다.
@@ -725,6 +766,7 @@ const handlers = {
       sql`UPDATE stockin_log SET product_id=NULL WHERE product_id=${prod.id}`,
       sql`DELETE FROM products WHERE id=${prod.id}`,
     ]);
+    await deleteBlobPhotos(splitPhotoUrls(prod.photo_url));
     return ok();
   },
 
@@ -934,6 +976,42 @@ const handlers = {
       saleLog: sales.map((r) => ({ date: iso(r.created_at), name: r.name, qty: toNum(r.qty), price: toNum(r.price), amount: toNum(r.amount), profit: toNum(r.profit) })),
       stockinLog: stocks.map((r) => ({ date: iso(r.created_at), name: r.name, qty: toNum(r.qty), cnyPrice: toNum(r.cny_price), rate: toNum(r.rate), priceKrw: toNum(r.price_krw), amount: toNum(r.amount) }))
     });
+  },
+
+  // ---------------- 사진 저장소 이전(관리자) ----------------
+  async photoStorageStatus(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    const a = (await sql`SELECT COUNT(*) AS c FROM products WHERE photo_url LIKE '%data:%'`)[0];
+    const b = (await sql`SELECT COUNT(*) AS c FROM orders WHERE transfer_photo_url LIKE 'data:%'`)[0];
+    return ok({ blobEnabled: blobEnabled(), remaining: toNum(a.c) + toNum(b.c) });
+  },
+
+  // DB에 data URL 로 들어있는 기존 사진을 Blob 으로 옮긴다. 함수 실행시간(10초) 안에 끝나도록
+  // 몇 건씩만 처리하고 남은 개수를 돌려준다. 관리자 화면이 remaining 이 0이 될 때까지 반복 호출한다.
+  async migratePhotosToBlob(p) {
+    if (!isAdmin(p)) return fail('관리자 인증 실패');
+    if (!blobEnabled()) return fail('Blob 저장소가 아직 연결되지 않았습니다. Vercel 프로젝트 Storage 탭에서 Blob 을 연결하고 재배포해주세요.');
+    const deadline = Date.now() + 6000;
+    let migrated = 0;
+    const prods = await sql`SELECT id, photo_url FROM products WHERE photo_url LIKE '%data:%' ORDER BY id LIMIT 5`;
+    for (const r of prods) {
+      if (Date.now() > deadline) break;
+      const urls = await Promise.all(splitPhotoUrls(r.photo_url).map((u) => storeDataUrl(u, 'products')));
+      // 그 사이 관리자가 사진을 바꿨으면 덮어쓰지 않는다
+      await sql`UPDATE products SET photo_url=${urls.join(',')} WHERE id=${r.id} AND photo_url=${r.photo_url}`;
+      migrated++;
+    }
+    if (Date.now() < deadline) {
+      const ords = await sql`SELECT id, transfer_photo_url FROM orders WHERE transfer_photo_url LIKE 'data:%' ORDER BY id LIMIT 10`;
+      for (const r of ords) {
+        if (Date.now() > deadline) break;
+        const url = await storeDataUrl(r.transfer_photo_url, 'transfers');
+        await sql`UPDATE orders SET transfer_photo_url=${url} WHERE id=${r.id} AND transfer_photo_url=${r.transfer_photo_url}`;
+        migrated++;
+      }
+    }
+    const st = await handlers.photoStorageStatus(p);
+    return ok({ migrated, remaining: st.remaining });
   },
 
   // ---------------- 블랙리스트(관리자) ----------------

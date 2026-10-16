@@ -29,6 +29,14 @@ Vercel → **Add New… → Project → Import** → 위 GitHub 저장소 선택
 > 스키마는 **직접 실행할 필요 없음** — 첫 요청 때 앱이 테이블+샘플상품을 자동 생성합니다.
 > (원하면 `db/schema.sql`·`db/seed.sql` 을 Neon SQL Editor에 수동 실행해도 됩니다.)
 
+### 3-1) 사진 저장소(Vercel Blob) 연결
+프로젝트 → **Storage → Create Database → Blob** 선택 → 이 프로젝트에 연결하면
+`BLOB_READ_WRITE_TOKEN` 이 **자동 주입**됩니다. 연결 후 **Redeploy** 해야 적용됩니다.
+- 연결되면 상품/양도 사진은 Blob 에 파일로 올라가고 DB에는 URL만 저장됩니다(상품 목록 응답이 가벼워짐).
+- 연결 전에는 예전처럼 DB에 base64 로 저장됩니다(사이트는 정상 동작). 사진이 많아지면
+  상품 목록 응답이 Vercel 한도(4.5MB)를 넘어 안 뜰 수 있으니 꼭 연결하세요.
+- 연결 전에 올린 사진은 관리자 → **상품 등록/수정** 탭 상단의 **"사진 옮기기"** 버튼으로 Blob 에 옮길 수 있습니다.
+
 ### 4) 환경변수 설정
 프로젝트 → **Settings → Environment Variables**:
 
@@ -36,6 +44,7 @@ Vercel → **Add New… → Project → Import** → 위 GitHub 저장소 선택
 |------|-----|------|
 | `DATABASE_URL` | (Neon 연결 시 자동 설정) | Postgres 연결 문자열(pooled) |
 | `ADMIN_PASSCODE` | 관리자 비밀번호 | **필수** — 미설정 시 관리자 로그인 비활성 |
+| `BLOB_READ_WRITE_TOKEN` | (Blob 연결 시 자동 설정) | 사진 저장소. 없으면 사진을 DB에 저장 |
 
 ### 5) 배포
 저장소에 push 하면 자동 재배포됩니다(또는 대시보드에서 **Redeploy**).

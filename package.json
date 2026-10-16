@@ -7,9 +7,10 @@
     "dev": "netlify dev"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "dependencies": {
-    "@neondatabase/serverless": "^0.10.4"
+    "@neondatabase/serverless": "^0.10.4",
+    "@vercel/blob": "2.8.0"
   }
 }
