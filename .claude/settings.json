@@ -1,0 +1,13 @@
+{
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "env": {
+    "GIT_AUTHOR_NAME": "Jiwon Baek",
+    "GIT_AUTHOR_EMAIL": "wldnjsl2001@gmail.com",
+    "GIT_COMMITTER_NAME": "Jiwon Baek",
+    "GIT_COMMITTER_EMAIL": "wldnjsl2001@gmail.com"
+  }
+}
