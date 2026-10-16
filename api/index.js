@@ -71,7 +71,7 @@ const BLOB_URL_RE = /^https:\/\/[^/]+\.blob\.vercel-storage\.com\//;
 
 // 여러 장은 콤마로 이어 저장한다. data URL 안에도 콤마가 있으므로 다음 URL 시작 지점에서만 자른다.
 function splitPhotoUrls(v) {
-  return String(v || '').split(/,(?=\s*(?:data:|https?:|\/))/).map((x) => x.trim()).filter(Boolean);
+  return String(v || '').split(/,(?=\s*(?:data:|https?:))/).map((x) => x.trim()).filter(Boolean);
 }
 
 async function storePhoto(base64, mime, folder) {
@@ -1144,17 +1144,20 @@ const handlers = {
     for (const r of prods) {
       if (Date.now() > deadline) break;
       const urls = await Promise.all(splitPhotoUrls(r.photo_url).map((u) => storeDataUrl(u, 'products')));
+      const next = urls.join(',');
+      if (next === r.photo_url) continue; // 옮길 수 있는 사진이 없음(형식 문제) — 진행 없음으로 처리
       // 그 사이 관리자가 사진을 바꿨으면 덮어쓰지 않는다
-      await sql`UPDATE products SET photo_url=${urls.join(',')} WHERE id=${r.id} AND photo_url=${r.photo_url}`;
-      migrated++;
+      const upd = await sql`UPDATE products SET photo_url=${next} WHERE id=${r.id} AND photo_url=${r.photo_url} RETURNING id`;
+      if (upd.length) migrated++;
     }
     if (Date.now() < deadline) {
       const ords = await sql`SELECT id, transfer_photo_url FROM orders WHERE transfer_photo_url LIKE 'data:%' ORDER BY id LIMIT 10`;
       for (const r of ords) {
         if (Date.now() > deadline) break;
         const url = await storeDataUrl(r.transfer_photo_url, 'transfers');
-        await sql`UPDATE orders SET transfer_photo_url=${url} WHERE id=${r.id} AND transfer_photo_url=${r.transfer_photo_url}`;
-        migrated++;
+        if (url === r.transfer_photo_url) continue;
+        const upd = await sql`UPDATE orders SET transfer_photo_url=${url} WHERE id=${r.id} AND transfer_photo_url=${r.transfer_photo_url} RETURNING id`;
+        if (upd.length) migrated++;
       }
     }
     const st = await handlers.photoStorageStatus(p);
