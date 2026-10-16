@@ -103,11 +103,7 @@
 <p class="footer-note">본 페이지는 무통장입금 전용이며, 입금 확인은 방송 진행자가 수동으로 처리합니다. 적립금으로 전액 결제 시에는 입금확인 없이 바로 순번이 배정됩니다.</p>
 </div>
 
-<div class="social-icons">
-<a href="https://www.youtube.com/@%EB%AA%A8%EB%8B%88%ED%95%98%EC%9A%B0%EC%8A%A4" target="_blank" rel="noopener noreferrer" class="social-icon social-youtube" title="유튜브 채널">▶</a>
-<a href="https://open.kakao.com/o/gt5Hdgpi" target="_blank" rel="noopener noreferrer" class="social-icon social-kakao" title="카카오톡 단톡방">💬</a>
-<a href="https://smartstore.naver.com/monitoys" target="_blank" rel="noopener noreferrer" class="social-icon social-naver" title="네이버 스토어">N</a>
-</div>
+<div class="social-icons" id="socialIcons"></div>
 
 <div id="scrollTopBtn" class="scroll-top-btn" style="display:none;" title="맨 위로">▲</div>
 
@@ -133,6 +129,17 @@
 </div>
 
 <script src="config.js"></script>
+<script>
+// 유튜브 채널 버튼만 둔다(config.js 의 YOUTUBE_URL). 링크가 없으면 버튼 영역 자체를 없앤다.
+(function () {
+var el = document.getElementById("socialIcons");
+if (typeof YOUTUBE_URL === "string" && /^https:\/\//.test(YOUTUBE_URL)) {
+el.innerHTML = '<a href="' + escapeHtmlCommon(YOUTUBE_URL) + '" target="_blank" rel="noopener noreferrer" class="social-icon social-youtube" title="유튜브 채널">▶</a>';
+} else {
+el.parentNode.removeChild(el);
+}
+})();
+</script>
 <script>
 if (requireLogin()) { /* login.html로 이동됨 */ }
 var session = getSession();

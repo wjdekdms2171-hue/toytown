@@ -170,7 +170,11 @@ function setSession(nickname, phone, authToken, name) {
 // ------------------------------------------------------------
 // 입금 계좌 안내 (주문/적립충전 페이지 공통 표시)
 // ------------------------------------------------------------
-var BANK_INFO = { bank: "우리은행", account: "1002-256-947404", holder: "정다은" };
+var BANK_INFO = { bank: "카카오뱅크", account: "3333-21-1298838", holder: "정다은" };
+
+// 주문하기 화면 오른쪽 아래 유튜브 채널 버튼 링크. 비워두면 버튼이 표시되지 않는다.
+// (예: "https://www.youtube.com/@채널핸들")
+var YOUTUBE_URL = "";
 
 function renderBankInfo() {
   return '<div class="bank-info">' +
