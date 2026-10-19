@@ -62,12 +62,17 @@ function newToken() { return crypto.randomBytes(24).toString('hex'); }
 // 걸린다. Vercel Blob 저장소가 연결돼 있으면 파일로 올리고 DB에는 URL만 저장한다.
 // 아직 연결 전이면 사이트가 멈추지 않도록 예전처럼 data URL 로 저장한다.
 // 연결 시 Vercel 이 주입하는 값은 BLOB_STORE_ID(OIDC 방식, 최근 기본) 또는 BLOB_READ_WRITE_TOKEN(예전 방식)이다.
-// 상품 사진은 손님 화면에 바로 보여야 하므로 저장소는 Public 으로 만들어야 한다.
+// 저장소는 Public 이 가장 간단하다(사진 URL 을 브라우저가 바로 연다). Private 저장소가 연결돼 있으면
+// 사진 URL 을 브라우저가 직접 못 여므로, 응답을 내보낼 때 /api?action=photo 주소로 바꿔 이 함수가 대신 전달한다.
+// 저장소 종류는 환경변수 BLOB_ACCESS(public|private)로 지정할 수 있고, 없으면 업로드 오류를 보고 자동으로 맞춘다.
 let _blobLib = null;
 function blobLib() { if (!_blobLib) _blobLib = require('@vercel/blob'); return _blobLib; }
 function blobEnabled() { return !!(process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN); }
+let _blobAccess = /^(public|private)$/.test(process.env.BLOB_ACCESS || '') ? process.env.BLOB_ACCESS : 'public';
 const PHOTO_MIMES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 const BLOB_URL_RE = /^https:\/\/[^/]+\.blob\.vercel-storage\.com\//;
+const PRIVATE_BLOB_URL_RE = /https:\/\/[^/",\s]+\.private\.blob\.vercel-storage\.com\/([^",\s?#]+)/g;
+const PHOTO_PATH_RE = /^(products|transfers)\/[A-Za-z0-9._-]+$/;
 
 // 여러 장은 콤마로 이어 저장한다. data URL 안에도 콤마가 있으므로 다음 URL 시작 지점에서만 자른다.
 function splitPhotoUrls(v) {
@@ -77,9 +82,43 @@ function splitPhotoUrls(v) {
 async function storePhoto(base64, mime, folder) {
   if (!PHOTO_MIMES[mime]) mime = 'image/jpeg';
   if (!blobEnabled()) return 'data:' + mime + ';base64,' + base64;
-  const r = await blobLib().put(folder + '/photo.' + PHOTO_MIMES[mime], Buffer.from(String(base64), 'base64'),
-    { access: 'public', contentType: mime, addRandomSuffix: true });
-  return r.url;
+  const body = Buffer.from(String(base64), 'base64');
+  const upload = (access) => blobLib().put(folder + '/photo.' + PHOTO_MIMES[mime], body,
+    { access, contentType: mime, addRandomSuffix: true });
+  try {
+    return (await upload(_blobAccess)).url;
+  } catch (e) {
+    // 저장소 종류와 access 가 어긋나면("Cannot use public access on a private store" 등) 반대로 한 번 더 시도한다.
+    const m = String((e && e.message) || '');
+    const other = /private store/i.test(m) ? 'private' : /public store/i.test(m) ? 'public' : null;
+    if (!other || other === _blobAccess) throw e;
+    _blobAccess = other;
+    return (await upload(other)).url;
+  }
+}
+
+// Private 저장소의 사진 URL 을 브라우저가 열 수 있는 /api?action=photo 주소로 바꾼다.
+// 프론트는 "https:" 로 시작하는 지점에서 여러 장을 나누므로 절대 주소로 만든다.
+function exposePhotoUrls(obj, req) {
+  const s = JSON.stringify(obj);
+  if (s.indexOf('.private.blob.vercel-storage.com') < 0) return obj;
+  const h = (req && req.headers) || {};
+  const host = String(h['x-forwarded-host'] || h.host || '').split(',')[0].trim();
+  const proto = String(h['x-forwarded-proto'] || 'https').split(',')[0].trim();
+  const base = (host ? proto + '://' + host : '') + '/api?action=photo&p=';
+  return JSON.parse(s.replace(PRIVATE_BLOB_URL_RE, (_, path) => base + encodeURIComponent(path)));
+}
+
+// GET /api?action=photo&p=products/photo-xxxx.jpg — Private 저장소 사진을 대신 읽어 보낸다.
+// 파일명에 무작위 꼬리가 붙어 내용이 바뀌지 않으므로 CDN 에 오래 캐시해 함수 호출을 줄인다.
+async function servePhoto(req, res, path) {
+  if (!blobEnabled() || !PHOTO_PATH_RE.test(String(path || ''))) return res.status(404).end();
+  const r = await blobLib().get(path, { access: 'private' });
+  if (!r || r.statusCode !== 200) return res.status(404).end();
+  const buf = Buffer.from(await new Response(r.stream).arrayBuffer());
+  res.setHeader('Content-Type', r.blob.contentType || 'application/octet-stream');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+  return res.status(200).send(buf);
 }
 
 async function storeDataUrl(url, folder) {
@@ -1299,8 +1338,11 @@ async function ensureSchema() {
 module.exports = async (req, res) => {
   const params = readParams(req);
   const action = params.action;
-  const send = (obj, status) => res.status(status || 200).json(obj);
+  const send = (obj, status) => res.status(status || 200).json(exposePhotoUrls(obj, req));
 
+  if (action === 'photo' && req.method === 'GET') {
+    try { return await servePhoto(req, res, params.p); } catch (e) { return res.status(404).end(); }
+  }
   if (!action || !handlers[action]) return send(fail('알 수 없는 요청입니다: ' + (action || '(none)')));
 
   try {
